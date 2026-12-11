@@ -7,7 +7,7 @@ from plotly.subplots import make_subplots
 
 st.set_page_config(page_title="Painel SMC Pro", layout="wide", initial_sidebar_state="collapsed")
 
-# Estilo CSS para visual Dark Profissional e Cards Compactos no Celular/PC
+# Estilo CSS para visual Dark Profissional e Cards Compactos
 st.markdown("""
 <style>
     .stApp { background-color: #0e1117; color: #fafafa; }
@@ -37,16 +37,25 @@ st.markdown("""
     }
     .card-titulo { font-size: 12px; color: #9ca3af; margin-bottom: 4px; text-transform: uppercase; }
     .card-numero { font-size: 19px; font-weight: 700; color: #ffffff; }
+    .box-risco {
+        background-color: #161a25; border: 1px solid #374151;
+        border-left: 4px solid #3b82f6; border-radius: 8px;
+        padding: 12px; margin-top: 10px; font-size: 13px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
 st.markdown("### 🎯 Painel SMC & Fluxo Quantitativo")
 
-# Barra Lateral (Configurações e Calibragem)
+# Barra Lateral: Ativo, Calibragem e Calculadora de Risco
 st.sidebar.header("⚙️ Configurações do Ativo")
 ativo = st.sidebar.text_input("Código do Ativo", value="EURUSD=X")
 periodo = st.sidebar.selectbox("Período Histórico", ["1mo", "3mo", "6mo", "1y"], index=1)
 intervalo = st.sidebar.selectbox("Tempo Gráfico", ["15m", "1h", "1d"], index=1)
+
+st.sidebar.subheader("💰 Gestão de Risco & Lote")
+capital = st.sidebar.number_input("Banca / Capital ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
+risco_pct = st.sidebar.slider("Risco Máximo por Trade (%)", 0.25, 5.0, 1.0, step=0.25)
 
 st.sidebar.subheader("🎛️ Calibragem dos Indicadores")
 hilo_len = st.sidebar.slider("Período HiLo Activator", 5, 34, 13)
@@ -129,6 +138,10 @@ if ativo:
         df.loc[compra, "Sinal"] = "COMPRA"
         df.loc[venda, "Sinal"] = "VENDA"
 
+        # Identifica apenas os momentos exatos em que o sinal virou (novos gatilhos)
+        df["Mudanca_Sinal"] = df["Sinal"] != df["Sinal"].shift(1)
+        gatilhos_unicos = df[(df["Sinal"] != "NEUTRO") & (df["Mudanca_Sinal"])]
+
         sinais_validos = df[df["Sinal"] != "NEUTRO"]
         decimais = 4 if df["Close"].iloc[-1] < 10 else 2
 
@@ -158,12 +171,29 @@ if ativo:
                 classe_banner = "banner-venda"
                 icone_dir = "🔴 SINAL ATIVO: VENDA"
 
+            # Cálculo da Gestão de Risco e Lote (exibido na barra lateral e no resumo)
+            risco_financeiro = capital * (risco_pct / 100.0)
+            distancia_stop = abs(entrada - stop_loss)
+            qtd_unidades = (risco_financeiro / distancia_stop) if distancia_stop > 0 else 0
+            lotes_forex = qtd_unidades / 100000.0  # 1 lote padrão = 100.000 unidades
+
+            st.sidebar.markdown(f"""
+            <div class="box-risco">
+                <b>📊 Tamanho Ideal da Posição:</b><br>
+                • Risco Máximo: <b>{risco_financeiro:.2f}</b> ({risco_pct}%)<br>
+                • Forex (Lotes): <b>{lotes_forex:.2f} lotes</b><br>
+                • Ações / Unid.: <b>{qtd_unidades:.2f}</b>
+            </div>
+            """, unsafe_allow_html=True)
+
             # Banner Colorido em Destaque
             st.markdown(f"""
             <div class="{classe_banner}">
                 <div style="font-size: 22px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
-                <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">
-                    Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime('%d/%m %H:%M')}</b> &nbsp;|&nbsp; Trailing Stop: <b>{saida_tecnica}</b>
+                <div style="font-size: 13px; opacity: 0.95; margin-top: 4px;">
+                    Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime('%d/%m %H:%M')}</b> &nbsp;|&nbsp;
+                    Lote Sugerido ({risco_pct}%): <b>{lotes_forex:.2f} lotes</b> ({qtd_unidades:.1f} unid.) &nbsp;|&nbsp;
+                    Trailing Stop: <b>{saida_tecnica}</b>
                 </div>
             </div>
             """, unsafe_allow_html=True)
@@ -228,7 +258,7 @@ if ativo:
                 fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
             )
 
-        # Linhas do Plano de Trade com etiquetas limpas
+        # Linhas do Plano de Trade
         if not sinais_validos.empty:
             pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
             pos_stop = "top left" if direcao == "VENDA" else "bottom left"
@@ -252,7 +282,6 @@ if ativo:
         ), row=2, col=1)
         fig.add_hline(y=adx_min, line_dash="dash", line_color="#787b86", row=2, col=1)
 
-        # Aplica Zoom Automático nos últimos candles para deixar as velas nítidas no celular e PC
         idx_zoom_ini = max(0, len(df_plot) - velas_zoom)
         data_zoom_ini = df_plot.index[idx_zoom_ini]
         data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
@@ -262,7 +291,7 @@ if ativo:
         y_max = max(df_zoom["High"].max(), stop_loss if not sinais_validos.empty else df_zoom["High"].max()) * 1.001
 
         fig.update_layout(
-            height=620,
+            height=600,
             paper_bgcolor="#0e1117",
             plot_bgcolor="#131722",
             font=dict(color="#d1d4dc"),
@@ -276,3 +305,17 @@ if ativo:
         )
 
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+        # Tabela com o Histórico dos Últimos Gatilhos
+        st.markdown("#### 📜 Histórico dos Últimos Gatilhos (Viradas de Tendência)")
+        if not gatilhos_unicos.empty:
+            hist = gatilhos_unicos[["Sinal", "Close", "ADX", "ATR"]].tail(10).iloc[::-1].copy()
+            hist.index = hist.index.strftime("%d/%m/%Y %H:%M")
+            hist["Sinal"] = hist["Sinal"].map({"COMPRA": "🟢 COMPRA", "VENDA": "🔴 VENDA"})
+            hist["Close"] = hist["Close"].map(lambda x: f"{x:.{decimais}f}")
+            hist["ADX"] = hist["ADX"].map(lambda x: f"{x:.1f}")
+            hist["ATR"] = hist["ATR"].map(lambda x: f"{x:.{decimais}f}")
+            hist.columns = ["Direção", "Preço Gatilho", "Força ADX", "Volatilidade ATR"]
+            st.dataframe(hist, use_container_width=True)
+        else:
+            st.caption("Nenhuma virada recente registrada no período selecionado.")
