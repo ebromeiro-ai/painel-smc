@@ -7,7 +7,7 @@ from plotly.subplots import make_subplots
 
 st.set_page_config(page_title="Painel SMC Pro", layout="wide", initial_sidebar_state="collapsed")
 
-# Estilo CSS para visual Dark Profissional e Cards Compactos
+# Estilo CSS Dark Profissional e Cards Responsivos
 st.markdown("""
 <style>
     .stApp { background-color: #0e1117; color: #fafafa; }
@@ -37,25 +37,29 @@ st.markdown("""
     }
     .card-titulo { font-size: 12px; color: #9ca3af; margin-bottom: 4px; text-transform: uppercase; }
     .card-numero { font-size: 19px; font-weight: 700; color: #ffffff; }
-    .box-risco {
-        background-color: #161a25; border: 1px solid #374151;
-        border-left: 4px solid #3b82f6; border-radius: 8px;
-        padding: 12px; margin-top: 10px; font-size: 13px;
+    .card-risco-destaque {
+        background-color: #161a25; border: 1px solid #3b82f6;
+        border-radius: 10px; padding: 14px; text-align: center;
     }
 </style>
 """, unsafe_allow_html=True)
 
 st.markdown("### 🎯 Painel SMC & Fluxo Quantitativo")
 
-# Barra Lateral: Ativo, Calibragem e Calculadora de Risco
+# Barra Lateral: Ativo e Calibragem
 st.sidebar.header("⚙️ Configurações do Ativo")
 ativo = st.sidebar.text_input("Código do Ativo", value="EURUSD=X")
-periodo = st.sidebar.selectbox("Período Histórico", ["1mo", "3mo", "6mo", "1y"], index=1)
-intervalo = st.sidebar.selectbox("Tempo Gráfico", ["15m", "1h", "1d"], index=1)
+intervalo = st.sidebar.selectbox("Tempo Gráfico (Timeframe)", ["1m", "5m", "15m", "1h", "1d"], index=2)
 
-st.sidebar.subheader("💰 Gestão de Risco & Lote")
-capital = st.sidebar.number_input("Banca / Capital ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
-risco_pct = st.sidebar.slider("Risco Máximo por Trade (%)", 0.25, 5.0, 1.0, step=0.25)
+# Ajuste automático de período compatível com o Yahoo Finance
+opcoes_periodo = {
+    "1m": ["1d", "5d"],
+    "5m": ["5d", "1mo"],
+    "15m": ["5d", "1mo"],
+    "1h": ["1mo", "3mo", "6mo"],
+    "1d": ["3mo", "6mo", "1y", "2y"]
+}
+periodo = st.sidebar.selectbox("Período Histórico", opcoes_periodo[intervalo], index=len(opcoes_periodo[intervalo]) - 1)
 
 st.sidebar.subheader("🎛️ Calibragem dos Indicadores")
 hilo_len = st.sidebar.slider("Período HiLo Activator", 5, 34, 13)
@@ -68,7 +72,7 @@ velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom Inicial", 40, 200, 90)
 st.sidebar.markdown("---")
 st.sidebar.caption("Exemplos: EURUSD=X, GC=F (Ouro), BTC-USD, PETR4.SA, VALE3.SA")
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=60)
 def carregar_dados(ticker, per, interv):
     df = yf.download(ticker, period=per, interval=interv, progress=False)
     if hasattr(df.columns, "levels"):
@@ -127,7 +131,7 @@ if ativo:
     df = carregar_dados(ativo, periodo, intervalo)
 
     if df.empty or len(df) < 35:
-        st.error("Sem dados suficientes neste tempo gráfico. Tente aumentar o período.")
+        st.error("Sem dados suficientes neste tempo gráfico. Tente selecionar outro período ou ativo.")
     else:
         df = calcular_indicadores(df, hilo_len)
         obs, topos, fundos = detectar_smc(df, swing_len)
@@ -138,12 +142,11 @@ if ativo:
         df.loc[compra, "Sinal"] = "COMPRA"
         df.loc[venda, "Sinal"] = "VENDA"
 
-        # Identifica apenas os momentos exatos em que o sinal virou (novos gatilhos)
         df["Mudanca_Sinal"] = df["Sinal"] != df["Sinal"].shift(1)
         gatilhos_unicos = df[(df["Sinal"] != "NEUTRO") & (df["Mudanca_Sinal"])]
 
         sinais_validos = df[df["Sinal"] != "NEUTRO"]
-        decimais = 4 if df["Close"].iloc[-1] < 10 else 2
+        decimais = 5 if df["Close"].iloc[-1] < 10 else 2
 
         topo_ref = topos[-1][1] if topos else df["High"].max()
         fundo_ref = fundos[-1][1] if fundos else df["Low"].min()
@@ -171,28 +174,12 @@ if ativo:
                 classe_banner = "banner-venda"
                 icone_dir = "🔴 SINAL ATIVO: VENDA"
 
-            # Cálculo da Gestão de Risco e Lote (exibido na barra lateral e no resumo)
-            risco_financeiro = capital * (risco_pct / 100.0)
-            distancia_stop = abs(entrada - stop_loss)
-            qtd_unidades = (risco_financeiro / distancia_stop) if distancia_stop > 0 else 0
-            lotes_forex = qtd_unidades / 100000.0  # 1 lote padrão = 100.000 unidades
-
-            st.sidebar.markdown(f"""
-            <div class="box-risco">
-                <b>📊 Tamanho Ideal da Posição:</b><br>
-                • Risco Máximo: <b>{risco_financeiro:.2f}</b> ({risco_pct}%)<br>
-                • Forex (Lotes): <b>{lotes_forex:.2f} lotes</b><br>
-                • Ações / Unid.: <b>{qtd_unidades:.2f}</b>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # Banner Colorido em Destaque
+            # Banner Colorido
             st.markdown(f"""
             <div class="{classe_banner}">
                 <div style="font-size: 22px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
                 <div style="font-size: 13px; opacity: 0.95; margin-top: 4px;">
                     Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime('%d/%m %H:%M')}</b> &nbsp;|&nbsp;
-                    Lote Sugerido ({risco_pct}%): <b>{lotes_forex:.2f} lotes</b> ({qtd_unidades:.1f} unid.) &nbsp;|&nbsp;
                     Trailing Stop: <b>{saida_tecnica}</b>
                 </div>
             </div>
@@ -224,6 +211,9 @@ if ativo:
             </div>
             """, unsafe_allow_html=True)
         else:
+            entrada = df["Close"].iloc[-1]
+            stop_loss = entrada - (df["ATR"].iloc[-1] * mult_atr)
+            stop_gain = entrada + (df["ATR"].iloc[-1] * mult_atr * rr_alvo)
             st.markdown("""
             <div class="banner-neutro">
                 <div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO GATILHO (MERCADO LATERAL)</div>
@@ -249,7 +239,6 @@ if ativo:
             line=dict(color="#ffab00", width=1.8)
         ), row=1, col=1)
 
-        # Order Blocks SMC
         for ob in obs[-6:]:
             cor_ob = "rgba(0, 230, 118, 0.18)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.18)"
             borda_ob = "rgba(0, 230, 118, 0.45)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.45)"
@@ -258,7 +247,6 @@ if ativo:
                 fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
             )
 
-        # Linhas do Plano de Trade
         if not sinais_validos.empty:
             pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
             pos_stop = "top left" if direcao == "VENDA" else "bottom left"
@@ -276,7 +264,6 @@ if ativo:
                     annotation_font=dict(color=cor, size=11), row=1, col=1
                 )
 
-        # ADX no painel inferior
         fig.add_trace(go.Scatter(
             x=df_plot.index, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
         ), row=2, col=1)
@@ -291,7 +278,7 @@ if ativo:
         y_max = max(df_zoom["High"].max(), stop_loss if not sinais_validos.empty else df_zoom["High"].max()) * 1.001
 
         fig.update_layout(
-            height=600,
+            height=560,
             paper_bgcolor="#0e1117",
             plot_bgcolor="#131722",
             font=dict(color="#d1d4dc"),
@@ -306,7 +293,59 @@ if ativo:
 
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
-        # Tabela com o Histórico dos Últimos Gatilhos
+        # ==============================================================================
+        # CALCULADORA DE GESTÃO DE RISCO E TAMANHO DE LOTE (VISÍVEL NA TELA PRINCIPAL)
+        # ==============================================================================
+        st.markdown("---")
+        st.markdown("#### 🧮 Calculadora de Risco & Tamanho de Lote (MT5 / Corretora)")
+
+        col_r1, col_r2, col_r3 = st.columns(3)
+        with col_r1:
+            capital = st.number_input("💰 Banca / Saldo ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
+        with col_r2:
+            risco_pct = st.number_input("⚠️ Risco por Operação (%)", min_value=0.1, max_value=20.0, value=1.0, step=0.25)
+        with col_r3:
+            tipo_contrato = st.selectbox(
+                "📊 Tipo de Contrato",
+                ["Forex (1 Lote = 100.000 unid.)", "Ouro XAU/USD (1 Lote = 100 oz)", "Ações / Cripto (Unidades Diretas)"]
+            )
+
+        risco_dinheiro = capital * (risco_pct / 100.0)
+        distancia_stop = abs(entrada - stop_loss)
+
+        if distancia_stop > 0:
+            unidades_totais = risco_dinheiro / distancia_stop
+            if "Forex" in tipo_contrato:
+                lote_final = unidades_totais / 100000.0
+                label_lote = f"{lote_final:.2f} Lotes"
+            elif "Ouro" in tipo_contrato:
+                lote_final = unidades_totais / 100.0
+                label_lote = f"{lote_final:.2f} Lotes"
+            else:
+                label_lote = f"{unidades_totais:.2f} Unid."
+        else:
+            label_lote = "0.00"
+
+        lucro_estimado = risco_dinheiro * rr_alvo
+
+        st.markdown(f"""
+        <div class="grid-plano" style="margin-top: 10px;">
+            <div class="card-risco-destaque" style="border-color: #ff5252;">
+                <div class="card-titulo" style="color: #ff5252;">Risco Máximo (Stop Loss)</div>
+                <div class="card-numero" style="color: #ff5252;">- {risco_dinheiro:.2f}</div>
+            </div>
+            <div class="card-risco-destaque" style="border-color: #3b82f6; background-color: #172033;">
+                <div class="card-titulo" style="color: #60a5fa;">Tamanho Ideal da Ordem</div>
+                <div class="card-numero" style="color: #60a5fa;">{label_lote}</div>
+            </div>
+            <div class="card-risco-destaque" style="border-color: #00e676;">
+                <div class="card-titulo" style="color: #00e676;">Lucro Alvo (Stop Gain)</div>
+                <div class="card-numero" style="color: #00e676;">+ {lucro_estimado:.2f}</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+        # Histórico dos Últimos Gatilhos
         st.markdown("#### 📜 Histórico dos Últimos Gatilhos (Viradas de Tendência)")
         if not gatilhos_unicos.empty:
             hist = gatilhos_unicos[["Sinal", "Close", "ADX", "ATR"]].tail(10).iloc[::-1].copy()
