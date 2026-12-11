@@ -5,20 +5,56 @@ import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-st.set_page_config(page_title="Painel SMC + Plano de Trade", layout="wide")
-st.title("🎯 Painel SMC: Entrada, Stop Loss, Stop Gain e Expansão")
+st.set_page_config(page_title="Painel SMC Pro", layout="wide", initial_sidebar_state="collapsed")
 
-# Barra Lateral
-st.sidebar.header("Configurações do Ativo")
+# Estilo CSS para visual Dark Profissional e Cards Compactos no Celular/PC
+st.markdown("""
+<style>
+    .stApp { background-color: #0e1117; color: #fafafa; }
+    .banner-venda {
+        background: linear-gradient(90deg, #8b0000 0%, #d32f2f 100%);
+        color: white; padding: 16px 20px; border-radius: 10px;
+        border-left: 8px solid #ff5252; margin-bottom: 15px;
+        box-shadow: 0 4px 12px rgba(211, 47, 47, 0.35);
+    }
+    .banner-compra {
+        background: linear-gradient(90deg, #004d26 0%, #008947 100%);
+        color: white; padding: 16px 20px; border-radius: 10px;
+        border-left: 8px solid #00e676; margin-bottom: 15px;
+        box-shadow: 0 4px 12px rgba(0, 200, 83, 0.35);
+    }
+    .banner-neutro {
+        background-color: #1e222d; color: #b2b5be; padding: 16px 20px;
+        border-radius: 10px; border-left: 8px solid #787b86; margin-bottom: 15px;
+    }
+    .grid-plano {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+        gap: 10px; margin-bottom: 15px;
+    }
+    .card-valor {
+        background-color: #161a25; border: 1px solid #2a2e39;
+        border-radius: 8px; padding: 10px 12px; text-align: center;
+    }
+    .card-titulo { font-size: 12px; color: #9ca3af; margin-bottom: 4px; text-transform: uppercase; }
+    .card-numero { font-size: 19px; font-weight: 700; color: #ffffff; }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("### 🎯 Painel SMC & Fluxo Quantitativo")
+
+# Barra Lateral (Configurações e Calibragem)
+st.sidebar.header("⚙️ Configurações do Ativo")
 ativo = st.sidebar.text_input("Código do Ativo", value="EURUSD=X")
 periodo = st.sidebar.selectbox("Período Histórico", ["1mo", "3mo", "6mo", "1y"], index=1)
 intervalo = st.sidebar.selectbox("Tempo Gráfico", ["15m", "1h", "1d"], index=1)
 
-st.sidebar.subheader("Parâmetros do Plano de Trade")
+st.sidebar.subheader("🎛️ Calibragem dos Indicadores")
+hilo_len = st.sidebar.slider("Período HiLo Activator", 5, 34, 13)
 swing_len = st.sidebar.slider("Sensibilidade SMC (Topos/Fundos)", 4, 15, 7)
 adx_min = st.sidebar.slider("ADX Mínimo (Força)", 15, 40, 20)
 mult_atr = st.sidebar.number_input("Multiplicador Stop Loss (ATR)", value=1.5, step=0.5)
 rr_alvo = st.sidebar.number_input("Alvo Stop Gain (Risco x Retorno)", value=2.5, step=0.5)
+velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom Inicial", 40, 200, 90)
 
 st.sidebar.markdown("---")
 st.sidebar.caption("Exemplos: EURUSD=X, GC=F (Ouro), BTC-USD, PETR4.SA, VALE3.SA")
@@ -31,15 +67,13 @@ def carregar_dados(ticker, per, interv):
     df.dropna(inplace=True)
     return df
 
-def calcular_indicadores(df):
-    # ATR (14)
+def calcular_indicadores(df, p_hilo):
     high_low = df["High"] - df["Low"]
     high_close = (df["High"] - df["Close"].shift()).abs()
     low_close = (df["Low"] - df["Close"].shift()).abs()
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     df["ATR"] = tr.ewm(alpha=1/14, adjust=False).mean()
 
-    # ADX (14)
     up_move = df["High"].diff()
     down_move = -df["Low"].diff()
     plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
@@ -49,9 +83,8 @@ def calcular_indicadores(df):
     dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
     df["ADX"] = dx.ewm(alpha=1/14, adjust=False).mean()
 
-    # HiLo Activator (13)
-    sma_high = df["High"].rolling(13).mean()
-    sma_low = df["Low"].rolling(13).mean()
+    sma_high = df["High"].rolling(p_hilo).mean()
+    sma_low = df["Low"].rolling(p_hilo).mean()
     hilo = np.zeros(len(df))
     estado = 1
     for i in range(1, len(df)):
@@ -67,15 +100,12 @@ def detectar_smc(df, janela):
     obs = []
     topos, fundos = [], []
     for i in range(janela, len(df) - janela):
-        # Topo local (Swing High) -> Order Block de Venda
         if df["High"].iloc[i] == df["High"].iloc[i - janela : i + janela + 1].max():
             topos.append((df.index[i], df["High"].iloc[i]))
-            # Procura última vela de alta antes da queda
             for k in range(i, max(i - 3, 0), -1):
                 if df["Close"].iloc[k] > df["Open"].iloc[k]:
                     obs.append({"tipo": -1, "data": df.index[k], "top": df["High"].iloc[k], "bottom": df["Low"].iloc[k]})
                     break
-        # Fundo local (Swing Low) -> Order Block de Compra
         if df["Low"].iloc[i] == df["Low"].iloc[i - janela : i + janela + 1].min():
             fundos.append((df.index[i], df["Low"].iloc[i]))
             for k in range(i, max(i - 3, 0), -1):
@@ -88,12 +118,11 @@ if ativo:
     df = carregar_dados(ativo, periodo, intervalo)
 
     if df.empty or len(df) < 35:
-        st.error("Sem dados suficientes neste tempo gráfico. Tenta aumentar o período ou mudar o código do ativo.")
+        st.error("Sem dados suficientes neste tempo gráfico. Tente aumentar o período.")
     else:
-        df = calcular_indicadores(df)
+        df = calcular_indicadores(df, hilo_len)
         obs, topos, fundos = detectar_smc(df, swing_len)
 
-        # Gatilhos de Entrada
         df["Sinal"] = "NEUTRO"
         compra = (df["Close"] > df["HILO"]) & (df["ADX"] > adx_min) & (df["HILO"] > 0)
         venda = (df["Close"] < df["HILO"]) & (df["ADX"] > adx_min) & (df["HILO"] > 0)
@@ -119,63 +148,131 @@ if ativo:
                 stop_gain = entrada + (risco * rr_alvo)
                 expansao_1618 = topo_ref + (amplitude_fib * 0.618)
                 saida_tecnica = f"Perda do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
+                classe_banner = "banner-compra"
+                icone_dir = "🟢 SINAL ATIVO: COMPRA"
             else:
                 stop_loss = entrada + risco
                 stop_gain = entrada - (risco * rr_alvo)
                 expansao_1618 = fundo_ref - (amplitude_fib * 0.618)
                 saida_tecnica = f"Superação do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
+                classe_banner = "banner-venda"
+                icone_dir = "🔴 SINAL ATIVO: VENDA"
 
-            st.subheader(f"📌 Plano de Operação Atual: {direcao} (Gatilho em {data_sinal.strftime('%d/%m %H:%M')})")
-            c1, c2, c3, c4, c5 = st.columns(5)
-            c1.metric("Preço Atual", f"{df['Close'].iloc[-1]:.{decimais}f}")
-            c2.metric("🟢 Entrada", f"{entrada:.{decimais}f}")
-            c3.metric("🔴 Stop Loss", f"{stop_loss:.{decimais}f}")
-            c4.metric(f"💰 Stop Gain ({rr_alvo}x)", f"{stop_gain:.{decimais}f}")
-            c5.metric("🚀 Expansão Fib 161.8%", f"{expansao_1618:.{decimais}f}")
-            st.info(f"**Regra de Saída Antecipada (Trailing):** Encerrar operação se houver {saida_tecnica}.")
+            # Banner Colorido em Destaque
+            st.markdown(f"""
+            <div class="{classe_banner}">
+                <div style="font-size: 22px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
+                <div style="font-size: 13px; opacity: 0.9; margin-top: 4px;">
+                    Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime('%d/%m %H:%M')}</b> &nbsp;|&nbsp; Trailing Stop: <b>{saida_tecnica}</b>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+            # Grid Compacto com os 5 Valores
+            st.markdown(f"""
+            <div class="grid-plano">
+                <div class="card-valor">
+                    <div class="card-titulo">Preço Atual</div>
+                    <div class="card-numero">{df['Close'].iloc[-1]:.{decimais}f}</div>
+                </div>
+                <div class="card-valor" style="border-color: #00bcd4;">
+                    <div class="card-titulo" style="color: #00e5ff;">Entrada</div>
+                    <div class="card-numero" style="color: #00e5ff;">{entrada:.{decimais}f}</div>
+                </div>
+                <div class="card-valor" style="border-color: #ff5252;">
+                    <div class="card-titulo" style="color: #ff5252;">Stop Loss</div>
+                    <div class="card-numero" style="color: #ff5252;">{stop_loss:.{decimais}f}</div>
+                </div>
+                <div class="card-valor" style="border-color: #00e676;">
+                    <div class="card-titulo" style="color: #00e676;">Stop Gain ({rr_alvo}x)</div>
+                    <div class="card-numero" style="color: #00e676;">{stop_gain:.{decimais}f}</div>
+                </div>
+                <div class="card-valor" style="border-color: #e040fb;">
+                    <div class="card-titulo" style="color: #ea80fc;">Expansão 161.8%</div>
+                    <div class="card-numero" style="color: #ea80fc;">{expansao_1618:.{decimais}f}</div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
         else:
-            st.warning("Nenhum sinal direcional forte ativo no momento (ADX abaixo do filtro).")
+            st.markdown("""
+            <div class="banner-neutro">
+                <div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO GATILHO (MERCADO LATERAL)</div>
+                <div style="font-size: 13px; margin-top: 4px;">ADX abaixo do nível mínimo configurado. Nenhum sinal direcional forte ativo no momento.</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-        # Gráfico Interativo
-        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.05, row_heights=[0.78, 0.22])
+        # Gráfico Interativo de Alta Nitidez
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.78, 0.22])
+
+        inicio_plot = max(hilo_len, 15)
+        df_plot = df.iloc[inicio_plot:]
 
         fig.add_trace(go.Candlestick(
-            x=df.index[15:], open=df["Open"].iloc[15:], high=df["High"].iloc[15:],
-            low=df["Low"].iloc[15:], close=df["Close"].iloc[15:], name="Preço"
+            x=df_plot.index, open=df_plot["Open"], high=df_plot["High"],
+            low=df_plot["Low"], close=df_plot["Close"], name="Preço",
+            increasing_line_color="#00e676", decreasing_line_color="#ff5252",
+            increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
         ), row=1, col=1)
 
         fig.add_trace(go.Scatter(
-            x=df.index[15:], y=df["HILO"].iloc[15:], mode="lines", name="HiLo (Saída Móvel)",
-            line=dict(color="orange", width=1.4)
+            x=df_plot.index, y=df_plot["HILO"], mode="lines", name=f"HiLo ({hilo_len})",
+            line=dict(color="#ffab00", width=1.8)
         ), row=1, col=1)
 
         # Order Blocks SMC
         for ob in obs[-6:]:
-            cor_ob = "rgba(0, 255, 100, 0.16)" if ob["tipo"] == 1 else "rgba(255, 50, 50, 0.16)"
+            cor_ob = "rgba(0, 230, 118, 0.18)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.18)"
+            borda_ob = "rgba(0, 230, 118, 0.45)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.45)"
             fig.add_shape(
-                type="rect", x0=ob["data"], x1=df.index[-1], y0=ob["bottom"], y1=ob["top"],
-                fillcolor=cor_ob, line=dict(width=0), row=1, col=1
+                type="rect", x0=ob["data"], x1=df_plot.index[-1], y0=ob["bottom"], y1=ob["top"],
+                fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
             )
 
-        # Linhas do Plano de Trade
+        # Linhas do Plano de Trade com etiquetas limpas
         if not sinais_validos.empty:
+            pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
+            pos_stop = "top left" if direcao == "VENDA" else "bottom left"
+
             niveis = [
-                (entrada, "cyan", "solid", f"ENTRADA: {entrada:.{decimais}f}"),
-                (stop_loss, "red", "dash", f"STOP LOSS: {stop_loss:.{decimais}f}"),
-                (stop_gain, "lime", "dash", f"STOP GAIN: {stop_gain:.{decimais}f}"),
-                (expansao_1618, "magenta", "dot", f"EXPANSÃO 161.8%: {expansao_1618:.{decimais}f}")
+                (entrada, "#00e5ff", "solid", f"ENTRADA: {entrada:.{decimais}f}", pos_entrada),
+                (stop_loss, "#ff5252", "dash", f"STOP LOSS: {stop_loss:.{decimais}f}", pos_stop),
+                (stop_gain, "#00e676", "dash", f"STOP GAIN: {stop_gain:.{decimais}f}", "top left"),
+                (expansao_1618, "#ea80fc", "dot", f"EXPANSÃO 161.8%: {expansao_1618:.{decimais}f}", "bottom left")
             ]
-            for valor, cor, estilo, texto in niveis:
+            for valor, cor, estilo, texto, pos in niveis:
                 fig.add_hline(
-                    y=valor, line_color=cor, line_dash=estilo, line_width=1.5,
-                    annotation_text=texto, annotation_position="top left", row=1, col=1
+                    y=valor, line_color=cor, line_dash=estilo, line_width=1.6,
+                    annotation_text=texto, annotation_position=pos,
+                    annotation_font=dict(color=cor, size=11), row=1, col=1
                 )
 
         # ADX no painel inferior
         fig.add_trace(go.Scatter(
-            x=df.index[15:], y=df["ADX"].iloc[15:], mode="lines", name="ADX (14)", line=dict(color="yellow")
+            x=df_plot.index, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
         ), row=2, col=1)
-        fig.add_hline(y=adx_min, line_dash="dash", line_color="gray", row=2, col=1)
+        fig.add_hline(y=adx_min, line_dash="dash", line_color="#787b86", row=2, col=1)
 
-        fig.update_layout(height=680, xaxis_rangeslider_visible=False, template="plotly_dark", margin=dict(l=10, r=10, t=30, b=10))
-        st.plotly_chart(fig, use_container_width=True)
+        # Aplica Zoom Automático nos últimos candles para deixar as velas nítidas no celular e PC
+        idx_zoom_ini = max(0, len(df_plot) - velas_zoom)
+        data_zoom_ini = df_plot.index[idx_zoom_ini]
+        data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
+
+        df_zoom = df_plot.iloc[idx_zoom_ini:]
+        y_min = min(df_zoom["Low"].min(), stop_gain if not sinais_validos.empty else df_zoom["Low"].min()) * 0.999
+        y_max = max(df_zoom["High"].max(), stop_loss if not sinais_validos.empty else df_zoom["High"].max()) * 1.001
+
+        fig.update_layout(
+            height=620,
+            paper_bgcolor="#0e1117",
+            plot_bgcolor="#131722",
+            font=dict(color="#d1d4dc"),
+            xaxis_rangeslider_visible=False,
+            margin=dict(l=5, r=5, t=25, b=10),
+            legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+            xaxis=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
+            xaxis2=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
+            yaxis=dict(range=[y_min, y_max], gridcolor="#1e222d", side="right"),
+            yaxis2=dict(gridcolor="#1e222d", side="right")
+        )
+
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
