@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -14,29 +15,37 @@ st.markdown("""
     .banner-venda {
         background: linear-gradient(90deg, #8b0000 0%, #d32f2f 100%);
         color: white; padding: 16px 20px; border-radius: 10px;
-        border-left: 8px solid #ff5252; margin-bottom: 15px;
+        border-left: 8px solid #ff5252; margin-bottom: 14px;
         box-shadow: 0 4px 12px rgba(211, 47, 47, 0.35);
     }
     .banner-compra {
         background: linear-gradient(90deg, #004d26 0%, #008947 100%);
         color: white; padding: 16px 20px; border-radius: 10px;
-        border-left: 8px solid #00e676; margin-bottom: 15px;
+        border-left: 8px solid #00e676; margin-bottom: 14px;
         box-shadow: 0 4px 12px rgba(0, 200, 83, 0.35);
     }
     .banner-neutro {
         background-color: #1e222d; color: #b2b5be; padding: 16px 20px;
-        border-radius: 10px; border-left: 8px solid #787b86; margin-bottom: 15px;
+        border-radius: 10px; border-left: 8px solid #787b86; margin-bottom: 14px;
     }
     .grid-plano {
         display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
-        gap: 10px; margin-bottom: 15px;
+        gap: 10px; margin-bottom: 14px;
     }
     .card-valor {
         background-color: #161a25; border: 1px solid #2a2e39;
         border-radius: 8px; padding: 10px 12px; text-align: center;
     }
-    .card-titulo { font-size: 12px; color: #9ca3af; margin-bottom: 4px; text-transform: uppercase; }
-    .card-numero { font-size: 19px; font-weight: 700; color: #ffffff; }
+    .card-titulo { font-size: 11px; color: #9ca3af; margin-bottom: 4px; text-transform: uppercase; font-weight: 600; }
+    .card-numero { font-size: 18px; font-weight: 800; color: #ffffff; }
+    .grid-mtf {
+        display: grid; grid-template-columns: repeat(4, 1fr);
+        gap: 8px; margin-bottom: 14px;
+    }
+    .card-mtf {
+        background-color: #131722; border: 1px solid #2a2e39;
+        border-radius: 8px; padding: 8px; text-align: center; font-size: 12px;
+    }
     .card-risco-destaque {
         background-color: #161a25; border: 1px solid #3b82f6;
         border-radius: 10px; padding: 14px; text-align: center;
@@ -46,12 +55,236 @@ st.markdown("""
 
 st.markdown("###  Painel SMC & Fluxo Quantitativo")
 
-# Barra Lateral: Ativo e Calibragem
-st.sidebar.header(" Configurações do Ativo")
-ativo = st.sidebar.text_input("Código do Ativo", value="EURUSD=X")
+# ==============================================================================
+# 1. RELÓGIO CIRCULAR 24H DAS SESSÕES MUNDIAIS + CRIPTO 24/7
+# ==============================================================================
+with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24/7", expanded=True):
+    relogio_html = """
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+        body {
+            margin: 0; padding: 10px; background-color: #0b0e14; color: #e5e7eb;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-around;
+            border-radius: 12px; border: 1px solid #1f2937;
+        }
+        .clock-box { position: relative; width: 330px; height: 330px; }
+        canvas { width: 330px; height: 330px; }
+        .info-box { flex: 1; min-width: 280px; max-width: 500px; padding: 8px 14px; }
+        .status-header { font-size: 17px; font-weight: 800; margin-bottom: 8px; color: #ffffff; }
+        .golden-pill {
+            background: #161b26; border: 1px solid #374151; border-radius: 8px;
+            padding: 8px 12px; font-size: 12px; color: #fbbf24; margin-bottom: 10px;
+        }
+        .markets-list {
+            background: #111622; border: 1px solid #1f2937; border-radius: 10px; padding: 8px 14px;
+        }
+        .market-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 5px 0; border-bottom: 1px solid #1f2937; font-size: 12.5px;
+        }
+        .market-row:last-child { border-bottom: none; }
+        .dot { height: 8px; width: 8px; border-radius: 50%; display: inline-block; margin-right: 8px; }
+        .dot-open { background-color: #00e676; box-shadow: 0 0 8px #00e676; }
+        .dot-crypto { background-color: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
+        .dot-closed { background-color: #4b5563; }
+        .badge-open { color: #00e676; font-weight: 700; font-size: 11.5px; }
+        .badge-crypto { color: #fbbf24; font-weight: 700; font-size: 11.5px; }
+        .badge-closed { color: #9ca3af; font-size: 11.5px; }
+        .legend { display: flex; gap: 12px; font-size: 11px; color: #9ca3af; margin-top: 6px; justify-content: center; }
+    </style>
+    </head>
+    <body>
+        <div>
+            <div class="clock-box">
+                <canvas id="forexClock" width="330" height="330"></canvas>
+            </div>
+            <div class="legend">
+                <span><i class="dot dot-open"></i>Bolsa Aberta</span>
+                <span><i class="dot dot-crypto"></i>Cripto 24/7</span>
+                <span><i class="dot dot-closed"></i>Fechado</span>
+            </div>
+        </div>
+
+        <div class="info-box">
+            <div class="status-header" id="mainStatus">Carregando sessões...</div>
+            <div class="golden-pill" id="goldenStatus">Calculando janela Londres–Nova York...</div>
+            <div class="markets-list" id="marketsList"></div>
+        </div>
+
+    <script>
+    const mercados = [
+        { nome: "🇦🇺 Sydney (ASX)",      inicio: 19.0, fim: 4.0,  raio: 58 },
+        { nome: "🇯🇵 Tóquio (TSE)",      inicio: 21.0, fim: 6.0,  raio: 71 },
+        { nome: "🇩🇪 Frankfurt (XETRA)", inicio: 4.0,  fim: 13.0, raio: 84 },
+        { nome: "🇬🇧 Londres (LSE)",     inicio: 5.0,  fim: 14.0, raio: 97 },
+        { nome: "🇧🇷 Brasil (B3)",       inicio: 9.0,  fim: 18.0, raio: 110 },
+        { nome: "🇺🇸 Nova York (NYSE)",  inicio: 10.0, fim: 19.0, raio: 123 }
+    ];
+
+    function estaAberto(diaSemana, horaDec, m) {
+        if (diaSemana === 6) return false;
+        if (diaSemana === 5 && horaDec >= 19.0) return false;
+        if (diaSemana === 0 && horaDec < 19.0) return false;
+        return m.inicio < m.fim ? (horaDec >= m.inicio && horaDec < m.fim) : (horaDec >= m.inicio || horaDec < m.fim);
+    }
+
+    function horaParaAngulo(h) {
+        return ((h / 24) * Math.PI * 2) - (Math.PI / 2);
+    }
+
+    function atualizarRelogio() {
+        const agora = new Date();
+        const dia = agora.getDay();
+        const h = agora.getHours();
+        const min = agora.getMinutes();
+        const seg = agora.getSeconds();
+        const horaDec = h + min / 60 + seg / 3600;
+
+        const canvas = document.getElementById("forexClock");
+        const ctx = canvas.getContext("2d");
+        const cx = 165, cy = 165;
+
+        ctx.clearRect(0, 0, 330, 330);
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 156, 0, Math.PI * 2);
+        ctx.fillStyle = "#111622";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#1f2937";
+        ctx.stroke();
+
+        // Anel externo contínuo para Cripto 24/7
+        ctx.beginPath();
+        ctx.arc(cx, cy, 134, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.35)";
+        ctx.stroke();
+
+        ctx.fillStyle = "#d1d5db";
+        ctx.font = "bold 10.5px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        for (let i = 0; i < 24; i++) {
+            const ang = horaParaAngulo(i);
+            ctx.fillText(i.toString(), cx + Math.cos(ang) * 145, cy + Math.sin(ang) * 145);
+        }
+
+        let abertosCount = 0;
+        let listaHTML = `
+            <div class="market-row" style="background: rgba(245, 158, 11, 0.08); padding: 6px 6px; border-radius: 6px; margin-bottom: 4px;">
+                <span><i class="dot dot-crypto"></i><b>₿ Cripto (BTC-USD, ETH-USD, SOL-USD)</b></span>
+                <span class="badge-crypto">● ABERTO 24/7</span>
+            </div>
+        `;
+        let lonAberto = false, nyAberto = false;
+
+        mercados.forEach(m => {
+            const aberto = estaAberto(dia, horaDec, m);
+            if (aberto) abertosCount++;
+            if (m.nome.includes("Londres") && aberto) lonAberto = true;
+            if (m.nome.includes("Nova York") && aberto) nyAberto = true;
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, m.raio, horaParaAngulo(m.inicio), horaParaAngulo(m.fim));
+            ctx.lineWidth = 8;
+            ctx.lineCap = "round";
+            ctx.strokeStyle = aberto ? "rgba(0, 230, 118, 0.85)" : "#262d3d";
+            ctx.stroke();
+
+            const horaStr = `${String(Math.floor(m.inicio)).padStart(2,'0')}:00 - ${String(Math.floor(m.fim)).padStart(2,'0')}:00`;
+            listaHTML += `
+                <div class="market-row">
+                    <span><i class="dot ${aberto ? 'dot-open' : 'dot-closed'}"></i><b>${m.nome}</b></span>
+                    <span class="${aberto ? 'badge-open' : 'badge-closed'}">${aberto ? 'ABERTO AGORA' : horaStr + ' BRT'}</span>
+                </div>
+            `;
+        });
+
+        document.getElementById("marketsList").innerHTML = listaHTML;
+
+        const mainStatus = document.getElementById("mainStatus");
+        const goldenStatus = document.getElementById("goldenStatus");
+        const horaAtualStr = `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}:${String(seg).padStart(2,'0')}`;
+
+        if (abertosCount === 0) {
+            mainStatus.innerHTML = `🛑 Bolsas fechadas | ₿ Cripto Ativo (${horaAtualStr})`;
+            goldenStatus.innerHTML = " Forex/Ouro pausados até Dom 19:00 BRT. Use BTC-USD, ETH-USD ou SOL-USD para operar agora.";
+        } else {
+            mainStatus.innerHTML = `🟢 ${abertosCount} bolsa(s) aberta(s) + Cripto 24/7 (${horaAtualStr})`;
+            if (lonAberto && nyAberto) {
+                goldenStatus.innerHTML = " GOLDEN HOURS ATIVAS: Sobreposição Londres + Nova York (10:00–14:00 BRT) — Liquidez Máxima!";
+                goldenStatus.style.color = "#00e676";
+            } else {
+                goldenStatus.innerHTML = " Golden Hours (Overlap Londres–Nova York) ocorrem diariamente das 10:00 às 14:00 BRT.";
+                goldenStatus.style.color = "#fbbf24";
+            }
+        }
+
+        const angHora = horaParaAngulo(horaDec);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(angHora) * 90, cy + Math.sin(angHora) * 90);
+        ctx.lineWidth = 4;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+
+        const angMin = ((min + seg / 60) / 60) * Math.PI * 2 - (Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(angMin) * 122, cy + Math.sin(angMin) * 122);
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = "#e5e7eb";
+        ctx.stroke();
+
+        const angSeg = (seg / 60) * Math.PI * 2 - (Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(angSeg) * 18, cy - Math.sin(angSeg) * 18);
+        ctx.lineTo(cx + Math.cos(angSeg) * 132, cy + Math.sin(angSeg) * 132);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#f59e0b";
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fill();
+    }
+
+    setInterval(atualizarRelogio, 1000);
+    atualizarRelogio();
+    </script>
+    </body>
+    </html>
+    """
+    components.html(relogio_html, height=375)
+
+# ==============================================================================
+# 2. BARRA LATERAL: SELETOR RÁPIDO DE ATIVOS (INCLUINDO CRIPTO) E CALIBRAGEM
+# ==============================================================================
+st.sidebar.header("⚙️ Configurações do Ativo")
+ativos_favoritos = [
+    "BTC-USD (Bitcoin 24/7)",
+    "ETH-USD (Ethereum 24/7)",
+    "SOL-USD (Solana 24/7)",
+    "EURUSD=X (Euro / Dólar)",
+    "GC=F (Ouro XAU/USD)",
+    "PETR4.SA (Petrobras)",
+    "VALE3.SA (Vale)",
+    "Outro (Digitar Código)"
+]
+escolha_ativo = st.sidebar.selectbox("Ativo Rápido", ativos_favoritos, index=0)
+if "Outro" in escolha_ativo:
+    ativo = st.sidebar.text_input("Digite o Código Yahoo Finance", value="GBPUSD=X")
+else:
+    ativo = escolha_ativo.split(" ")[0]
+
 intervalo = st.sidebar.selectbox("Tempo Gráfico (Timeframe)", ["1m", "5m", "15m", "1h", "1d"], index=2)
 
-# Ajuste automático de período compatível com o Yahoo Finance
 opcoes_periodo = {
     "1m": ["1d", "5d"],
     "5m": ["5d", "1mo"],
@@ -61,16 +294,13 @@ opcoes_periodo = {
 }
 periodo = st.sidebar.selectbox("Período Histórico", opcoes_periodo[intervalo], index=len(opcoes_periodo[intervalo]) - 1)
 
-st.sidebar.subheader(" Calibragem dos Indicadores")
+st.sidebar.subheader("🎛️ Calibragem dos Indicadores")
 hilo_len = st.sidebar.slider("Período HiLo Activator", 5, 34, 13)
 swing_len = st.sidebar.slider("Sensibilidade SMC (Topos/Fundos)", 4, 15, 7)
 adx_min = st.sidebar.slider("ADX Mínimo (Força)", 15, 40, 20)
 mult_atr = st.sidebar.number_input("Multiplicador Stop Loss (ATR)", value=1.5, step=0.5)
 rr_alvo = st.sidebar.number_input("Alvo Stop Gain (Risco x Retorno)", value=2.5, step=0.5)
 velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom Inicial", 40, 200, 90)
-
-st.sidebar.markdown("---")
-st.sidebar.caption("Exemplos: EURUSD=X, GC=F (Ouro), BTC-USD, PETR4.SA, VALE3.SA")
 
 @st.cache_data(ttl=60)
 def carregar_dados(ticker, per, interv):
@@ -96,7 +326,6 @@ def calcular_indicadores(df, p_hilo):
     dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
     df["ADX"] = dx.ewm(alpha=1/14, adjust=False).mean()
 
-    # HiLo Activator com separação de estado (1 = Alta / Verde, -1 = Baixa / Vermelho)
     sma_high = df["High"].rolling(p_hilo).mean()
     sma_low = df["Low"].rolling(p_hilo).mean()
     hilo = np.zeros(len(df))
@@ -116,7 +345,7 @@ def calcular_indicadores(df, p_hilo):
     df["HILO_BAIXA"] = np.where(df["HILO_ESTADO"] == -1, df["HILO"], np.nan)
     return df
 
-def detectar_smc(df, janela):
+def detectar_smc_mitigado(df, janela):
     obs = []
     topos, fundos = [], []
     for i in range(janela, len(df) - janela):
@@ -124,15 +353,81 @@ def detectar_smc(df, janela):
             topos.append((df.index[i], df["High"].iloc[i]))
             for k in range(i, max(i - 3, 0), -1):
                 if df["Close"].iloc[k] > df["Open"].iloc[k]:
-                    obs.append({"tipo": -1, "data": df.index[k], "top": df["High"].iloc[k], "bottom": df["Low"].iloc[k]})
+                    topo_ob = df["High"].iloc[k]
+                    fundo_ob = df["Low"].iloc[k]
+                    futuro = df.iloc[i + 1:]
+                    rompido = futuro[futuro["Close"] > topo_ob]
+                    obs.append({"tipo": -1, "data": df.index[k], "top": topo_ob, "bottom": fundo_ob, "ativo": rompido.empty})
                     break
         if df["Low"].iloc[i] == df["Low"].iloc[i - janela : i + janela + 1].min():
             fundos.append((df.index[i], df["Low"].iloc[i]))
             for k in range(i, max(i - 3, 0), -1):
                 if df["Close"].iloc[k] < df["Open"].iloc[k]:
-                    obs.append({"tipo": 1, "data": df.index[k], "top": df["High"].iloc[k], "bottom": df["Low"].iloc[k]})
+                    topo_ob = df["High"].iloc[k]
+                    fundo_ob = df["Low"].iloc[k]
+                    futuro = df.iloc[i + 1:]
+                    rompido = futuro[futuro["Close"] < fundo_ob]
+                    obs.append({"tipo": 1, "data": df.index[k], "top": topo_ob, "bottom": fundo_ob, "ativo": rompido.empty})
                     break
-    return obs, topos, fundos
+    return [o for o in obs if o["ativo"]], topos, fundos
+
+@st.cache_data(ttl=120)
+def analisar_multitimeframe(ticker, p_hilo, adx_filtro):
+    tfs = [("1m", "1d"), ("5m", "5d"), ("15m", "5d"), ("1h", "1mo")]
+    res = []
+    for tf, per in tfs:
+        d = carregar_dados(ticker, per, tf)
+        if not d.empty and len(d) > p_hilo + 15:
+            d = calcular_indicadores(d, p_hilo)
+            est = d["HILO_ESTADO"].iloc[-1]
+            adx_v = d["ADX"].iloc[-1]
+            if est == 1:
+                cor = "#00e676"
+                txt = "🟢 ALTA"
+            else:
+                cor = "#ff5252"
+                txt = "🔴 BAIXA"
+            forca = "Forte" if adx_v >= adx_filtro else "Fraco"
+            res.append((tf, txt, cor, f"ADX {adx_v:.0f} ({forca})"))
+        else:
+            res.append((tf, "⚪ N/D", "#9ca3af", "-"))
+    return res
+
+def simular_backtest(df, gatilhos, mult_sl, mult_tp):
+    wins, losses = 0, 0
+    for idx_time, row in gatilhos.iterrows():
+        pos_idx = df.index.get_loc(idx_time)
+        if isinstance(pos_idx, slice):
+            pos_idx = pos_idx.start
+        if pos_idx >= len(df) - 2:
+            continue
+        ent = row["Close"]
+        r = row["ATR"] * mult_sl
+        if r <= 0:
+            continue
+        futuro = df.iloc[pos_idx + 1 : pos_idx + 50]
+        if row["Sinal"] == "COMPRA":
+            sl, tp = ent - r, ent + (r * mult_tp)
+            for _, f_row in futuro.iterrows():
+                if f_row["Low"] <= sl:
+                    losses += 1
+                    break
+                if f_row["High"] >= tp:
+                    wins += 1
+                    break
+        else:
+            sl, tp = ent + r, ent - (r * mult_tp)
+            for _, f_row in futuro.iterrows():
+                if f_row["High"] >= sl:
+                    losses += 1
+                    break
+                if f_row["Low"] <= tp:
+                    wins += 1
+                    break
+    total = wins + losses
+    win_rate = (wins / total * 100) if total > 0 else 0.0
+    saldo_r = (wins * mult_tp) - losses
+    return total, wins, losses, win_rate, saldo_r
 
 if ativo:
     df = carregar_dados(ativo, periodo, intervalo)
@@ -141,7 +436,7 @@ if ativo:
         st.error("Sem dados suficientes neste tempo gráfico. Tente selecionar outro período ou ativo.")
     else:
         df = calcular_indicadores(df, hilo_len)
-        obs, topos, fundos = detectar_smc(df, swing_len)
+        obs, topos, fundos = detectar_smc_mitigado(df, swing_len)
 
         df["Sinal"] = "NEUTRO"
         compra = (df["Close"] > df["HILO"]) & (df["ADX"] > adx_min) & (df["HILO"] > 0)
@@ -152,10 +447,22 @@ if ativo:
         df["Mudanca_Sinal"] = df["Sinal"] != df["Sinal"].shift(1)
         gatilhos_unicos = df[(df["Sinal"] != "NEUTRO") & (df["Mudanca_Sinal"])]
 
-        sinal_atual_ativo = df["Sinal"].iloc[-1] != "NEUTRO" and not gatilhos_unicos.empty
         decimais = 5 if df["Close"].iloc[-1] < 10 else 2
 
-        # Cálculo da Expansão Fibonacci baseado na pernada estrutural recente (visível no zoom)
+        # Barra de Confluência Multi-Timeframe (1m, 5m, 15m, 1h)
+        mtf_dados = analisar_multitimeframe(ativo, hilo_len, adx_min)
+        html_mtf = '<div class="grid-mtf">'
+        for tf_nome, tf_txt, tf_cor, tf_adx in mtf_dados:
+            html_mtf += f"""
+            <div class="card-mtf" style="border-top: 3px solid {tf_cor};">
+                <div style="color: #9ca3af; font-weight: 700;">TIMEFRAME {tf_nome.upper()}</div>
+                <div style="font-size: 14px; font-weight: 800; color: {tf_cor}; margin: 2px 0;">{tf_txt}</div>
+                <div style="font-size: 11px; color: #9ca3af;">{tf_adx}</div>
+            </div>
+            """
+        html_mtf += '</div>'
+        st.markdown(html_mtf, unsafe_allow_html=True)
+
         inicio_zoom_calc = max(0, len(df) - velas_zoom)
         df_recente = df.iloc[inicio_zoom_calc:]
         topos_recentes = [t[1] for t in topos if t[0] >= df_recente.index[0]]
@@ -165,33 +472,38 @@ if ativo:
         fundo_ref = fundos_recentes[-1] if fundos_recentes else df_recente["Low"].min()
         amplitude_fib = abs(topo_ref - fundo_ref)
 
-        if sinal_atual_ativo:
-            # Puxa exatamente o candle da virada (sincronizado com a 1ª linha do histórico)
+        tem_plano = not gatilhos_unicos.empty
+        if tem_plano:
             gatilho_exato = gatilhos_unicos.iloc[-1]
             data_sinal = gatilhos_unicos.index[-1]
             direcao = gatilho_exato["Sinal"]
             entrada = gatilho_exato["Close"]
             risco = gatilho_exato["ATR"] * mult_atr
+            adx_agora = df["ADX"].iloc[-1]
+            hilo_favor = (direcao == "COMPRA" and df["HILO_ESTADO"].iloc[-1] == 1) or (direcao == "VENDA" and df["HILO_ESTADO"].iloc[-1] == -1)
 
             if direcao == "COMPRA":
                 stop_loss = entrada - risco
+                alvo_parcial = entrada + (risco * 1.5)
                 stop_gain = entrada + (risco * rr_alvo)
                 expansao_1618 = max(topo_ref, entrada) + (amplitude_fib * 0.618)
                 saida_tecnica = f"Perda do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
-                classe_banner = "banner-compra"
-                icone_dir = "🟢 SINAL ATIVO: COMPRA"
+                classe_banner = "banner-compra" if hilo_favor else "banner-neutro"
+                status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"ACOMPANHANDO POSIÇÃO (ADX {adx_agora:.1f})"
+                icone_dir = f"🟢 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
             else:
                 stop_loss = entrada + risco
+                alvo_parcial = entrada - (risco * 1.5)
                 stop_gain = entrada - (risco * rr_alvo)
                 expansao_1618 = min(fundo_ref, entrada) - (amplitude_fib * 0.618)
                 saida_tecnica = f"Superação do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
-                classe_banner = "banner-venda"
-                icone_dir = "🔴 SINAL ATIVO: VENDA"
+                classe_banner = "banner-venda" if hilo_favor else "banner-neutro"
+                status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"ACOMPANHANDO POSIÇÃO (ADX {adx_agora:.1f})"
+                icone_dir = f"🔴 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
 
-            # Banner Colorido Sincronizado
             st.markdown(f"""
             <div class="{classe_banner}">
-                <div style="font-size: 22px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
+                <div style="font-size: 20px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
                 <div style="font-size: 13px; opacity: 0.95; margin-top: 4px;">
                     Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime('%d/%m %H:%M')}</b> &nbsp;|&nbsp;
                     Trailing Stop: <b>{saida_tecnica}</b>
@@ -199,7 +511,6 @@ if ativo:
             </div>
             """, unsafe_allow_html=True)
 
-            # Grid Compacto com os 5 Valores
             st.markdown(f"""
             <div class="grid-plano">
                 <div class="card-valor">
@@ -213,6 +524,10 @@ if ativo:
                 <div class="card-valor" style="border-color: #ff5252;">
                     <div class="card-titulo" style="color: #ff5252;">Stop Loss</div>
                     <div class="card-numero" style="color: #ff5252;">{stop_loss:.{decimais}f}</div>
+                </div>
+                <div class="card-valor" style="border-color: #fbbf24;">
+                    <div class="card-titulo" style="color: #fbbf24;">Parcial 50% (1.5x)</div>
+                    <div class="card-numero" style="color: #fbbf24;">{alvo_parcial:.{decimais}f}</div>
                 </div>
                 <div class="card-valor" style="border-color: #00e676;">
                     <div class="card-titulo" style="color: #00e676;">Stop Gain ({rr_alvo}x)</div>
@@ -231,8 +546,8 @@ if ativo:
             expansao_1618 = stop_gain
             st.markdown("""
             <div class="banner-neutro">
-                <div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO GATILHO (MERCADO LATERAL)</div>
-                <div style="font-size: 13px; margin-top: 4px;">ADX abaixo do nível mínimo configurado. Nenhum sinal direcional forte ativo no momento.</div>
+                <div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO PRIMEIRO GATILHO</div>
+                <div style="font-size: 13px; margin-top: 4px;">Nenhum sinal direcional registrado no período selecionado.</div>
             </div>
             """, unsafe_allow_html=True)
 
@@ -249,7 +564,6 @@ if ativo:
             increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
         ), row=1, col=1)
 
-        # HiLo Verde (Tendência de Alta) e HiLo Vermelho (Tendência de Baixa)
         fig.add_trace(go.Scatter(
             x=df_plot.index, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
             line=dict(color="#00e676", width=2.2), connectgaps=False
@@ -268,7 +582,7 @@ if ativo:
                 fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
             )
 
-        if sinal_atual_ativo:
+        if tem_plano:
             pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
             pos_stop = "top left" if direcao == "VENDA" else "bottom left"
 
@@ -295,11 +609,11 @@ if ativo:
         data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
 
         df_zoom = df_plot.iloc[idx_zoom_ini:]
-        y_min = min(df_zoom["Low"].min(), stop_gain if sinal_atual_ativo else df_zoom["Low"].min()) * 0.999
-        y_max = max(df_zoom["High"].max(), stop_loss if sinal_atual_ativo else df_zoom["High"].max()) * 1.001
+        y_min = min(df_zoom["Low"].min(), stop_gain if tem_plano else df_zoom["Low"].min()) * 0.999
+        y_max = max(df_zoom["High"].max(), stop_loss if tem_plano else df_zoom["High"].max()) * 1.001
 
         fig.update_layout(
-            height=560,
+            height=550,
             paper_bgcolor="#0e1117",
             plot_bgcolor="#131722",
             font=dict(color="#d1d4dc"),
@@ -315,11 +629,12 @@ if ativo:
         st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
 
         # ==============================================================================
-        # CALCULADORA DE GESTÃO DE RISCO E TAMANHO DE LOTE (VISÍVEL NA TELA PRINCIPAL)
+        # 3. CALCULADORA DE RISCO, TAMANHO DE LOTE E SAÍDA PARCIAL
         # ==============================================================================
         st.markdown("---")
-        st.markdown("####  Calculadora de Risco & Tamanho de Lote (MT5 / Corretora)")
+        st.markdown("####  Calculadora de Risco, Tamanho de Lote & Saída Parcial")
 
+        default_contrato = 2 if "-USD" in ativo.upper() or ".SA" in ativo.upper() else (1 if "GC=F" in ativo.upper() else 0)
         col_r1, col_r2, col_r3 = st.columns(3)
         with col_r1:
             capital = st.number_input(" Banca / Saldo ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
@@ -328,7 +643,8 @@ if ativo:
         with col_r3:
             tipo_contrato = st.selectbox(
                 " Tipo de Contrato",
-                ["Forex (1 Lote = 100.000 unid.)", "Ouro XAU/USD (1 Lote = 100 oz)", "Ações / Cripto (Unidades Diretas)"]
+                ["Forex (1 Lote = 100.000 unid.)", "Ouro XAU/USD (1 Lote = 100 oz)", "Cripto / Ações (Unidades Diretas)"],
+                index=default_contrato
             )
 
         risco_dinheiro = capital * (risco_pct / 100.0)
@@ -339,13 +655,17 @@ if ativo:
             if "Forex" in tipo_contrato:
                 lote_final = unidades_totais / 100000.0
                 label_lote = f"{lote_final:.2f} Lotes"
+                label_parcial = f"{lote_final/2:.2f} Lotes"
             elif "Ouro" in tipo_contrato:
                 lote_final = unidades_totais / 100.0
                 label_lote = f"{lote_final:.2f} Lotes"
+                label_parcial = f"{lote_final/2:.2f} Lotes"
             else:
-                label_lote = f"{unidades_totais:.2f} Unid."
+                label_lote = f"{unidades_totais:.4f} Unid."
+                label_parcial = f"{unidades_totais/2:.4f} Unid."
         else:
             label_lote = "0.00"
+            label_parcial = "0.00"
 
         lucro_estimado = risco_dinheiro * rr_alvo
 
@@ -356,17 +676,44 @@ if ativo:
                 <div class="card-numero" style="color: #ff5252;">- {risco_dinheiro:.2f}</div>
             </div>
             <div class="card-risco-destaque" style="border-color: #3b82f6; background-color: #172033;">
-                <div class="card-titulo" style="color: #60a5fa;">Tamanho Ideal da Ordem</div>
+                <div class="card-titulo" style="color: #60a5fa;">Tamanho Total da Ordem</div>
                 <div class="card-numero" style="color: #60a5fa;">{label_lote}</div>
             </div>
+            <div class="card-risco-destaque" style="border-color: #fbbf24;">
+                <div class="card-titulo" style="color: #fbbf24;">Parcial 50% (Alvo 1.5x)</div>
+                <div class="card-numero" style="color: #fbbf24;">{label_parcial} (+{risco_dinheiro*0.75:.2f})</div>
+            </div>
             <div class="card-risco-destaque" style="border-color: #00e676;">
-                <div class="card-titulo" style="color: #00e676;">Lucro Alvo (Stop Gain)</div>
+                <div class="card-titulo" style="color: #00e676;">Alvo Final ({rr_alvo}x)</div>
                 <div class="card-numero" style="color: #00e676;">+ {lucro_estimado:.2f}</div>
             </div>
         </div>
         """, unsafe_allow_html=True)
 
-        # Histórico dos Últimos Gatilhos
+        # ==============================================================================
+        # 4. PLACAR DE BACKTEST DA CALIBRAGEM + HISTÓRICO DOS ÚLTIMOS GATILHOS
+        # ==============================================================================
+        total_ops, wins, losses, win_rate, saldo_r = simular_backtest(df, gatilhos_unicos, mult_atr, rr_alvo)
+        cor_saldo = "#00e676" if saldo_r >= 0 else "#ff5252"
+
+        st.markdown("####  Auditoria de Performance (Backtest da Calibragem Atual)")
+        st.markdown(f"""
+        <div class="grid-plano">
+            <div class="card-valor">
+                <div class="card-titulo">Sinais Testados</div>
+                <div class="card-numero">{total_ops} ops ({wins}W / {losses}L)</div>
+            </div>
+            <div class="card-valor">
+                <div class="card-titulo">Taxa de Acerto (Win Rate)</div>
+                <div class="card-numero" style="color: #00e5ff;">{win_rate:.1f}%</div>
+            </div>
+            <div class="card-valor" style="border-color: {cor_saldo};">
+                <div class="card-titulo">Resultado Acumulado</div>
+                <div class="card-numero" style="color: {cor_saldo};">{saldo_r:+.1f} R (Riscos)</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
         st.markdown("####  Histórico dos Últimos Gatilhos (Viradas de Tendência)")
         if not gatilhos_unicos.empty:
             hist = gatilhos_unicos[["Sinal", "Close", "ADX", "ATR"]].tail(10).iloc[::-1].copy()
