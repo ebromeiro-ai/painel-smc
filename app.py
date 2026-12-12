@@ -47,7 +47,7 @@ st.markdown("""
 st.markdown("###  Painel SMC & Fluxo Quantitativo")
 
 # Barra Lateral: Ativo e Calibragem
-st.sidebar.header("⚙️ Configurações do Ativo")
+st.sidebar.header(" Configurações do Ativo")
 ativo = st.sidebar.text_input("Código do Ativo", value="EURUSD=X")
 intervalo = st.sidebar.selectbox("Tempo Gráfico (Timeframe)", ["1m", "5m", "15m", "1h", "1d"], index=2)
 
@@ -152,36 +152,43 @@ if ativo:
         df["Mudanca_Sinal"] = df["Sinal"] != df["Sinal"].shift(1)
         gatilhos_unicos = df[(df["Sinal"] != "NEUTRO") & (df["Mudanca_Sinal"])]
 
-        sinais_validos = df[df["Sinal"] != "NEUTRO"]
+        sinal_atual_ativo = df["Sinal"].iloc[-1] != "NEUTRO" and not gatilhos_unicos.empty
         decimais = 5 if df["Close"].iloc[-1] < 10 else 2
 
-        topo_ref = topos[-1][1] if topos else df["High"].max()
-        fundo_ref = fundos[-1][1] if fundos else df["Low"].min()
+        # Cálculo da Expansão Fibonacci baseado na pernada estrutural recente (visível no zoom)
+        inicio_zoom_calc = max(0, len(df) - velas_zoom)
+        df_recente = df.iloc[inicio_zoom_calc:]
+        topos_recentes = [t[1] for t in topos if t[0] >= df_recente.index[0]]
+        fundos_recentes = [f[1] for f in fundos if f[0] >= df_recente.index[0]]
+
+        topo_ref = topos_recentes[-1] if topos_recentes else df_recente["High"].max()
+        fundo_ref = fundos_recentes[-1] if fundos_recentes else df_recente["Low"].min()
         amplitude_fib = abs(topo_ref - fundo_ref)
 
-        if not sinais_validos.empty:
-            ultimo_sinal = sinais_validos.iloc[-1]
-            data_sinal = sinais_validos.index[-1]
-            direcao = ultimo_sinal["Sinal"]
-            entrada = ultimo_sinal["Close"]
-            risco = ultimo_sinal["ATR"] * mult_atr
+        if sinal_atual_ativo:
+            # Puxa exatamente o candle da virada (sincronizado com a 1ª linha do histórico)
+            gatilho_exato = gatilhos_unicos.iloc[-1]
+            data_sinal = gatilhos_unicos.index[-1]
+            direcao = gatilho_exato["Sinal"]
+            entrada = gatilho_exato["Close"]
+            risco = gatilho_exato["ATR"] * mult_atr
 
             if direcao == "COMPRA":
                 stop_loss = entrada - risco
                 stop_gain = entrada + (risco * rr_alvo)
-                expansao_1618 = topo_ref + (amplitude_fib * 0.618)
+                expansao_1618 = max(topo_ref, entrada) + (amplitude_fib * 0.618)
                 saida_tecnica = f"Perda do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
                 classe_banner = "banner-compra"
                 icone_dir = "🟢 SINAL ATIVO: COMPRA"
             else:
                 stop_loss = entrada + risco
                 stop_gain = entrada - (risco * rr_alvo)
-                expansao_1618 = fundo_ref - (amplitude_fib * 0.618)
+                expansao_1618 = min(fundo_ref, entrada) - (amplitude_fib * 0.618)
                 saida_tecnica = f"Superação do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
                 classe_banner = "banner-venda"
                 icone_dir = "🔴 SINAL ATIVO: VENDA"
 
-            # Banner Colorido
+            # Banner Colorido Sincronizado
             st.markdown(f"""
             <div class="{classe_banner}">
                 <div style="font-size: 22px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div>
@@ -200,7 +207,7 @@ if ativo:
                     <div class="card-numero">{df['Close'].iloc[-1]:.{decimais}f}</div>
                 </div>
                 <div class="card-valor" style="border-color: #00bcd4;">
-                    <div class="card-titulo" style="color: #00e5ff;">Entrada</div>
+                    <div class="card-titulo" style="color: #00e5ff;">Entrada (Gatilho)</div>
                     <div class="card-numero" style="color: #00e5ff;">{entrada:.{decimais}f}</div>
                 </div>
                 <div class="card-valor" style="border-color: #ff5252;">
@@ -221,6 +228,7 @@ if ativo:
             entrada = df["Close"].iloc[-1]
             stop_loss = entrada - (df["ATR"].iloc[-1] * mult_atr)
             stop_gain = entrada + (df["ATR"].iloc[-1] * mult_atr * rr_alvo)
+            expansao_1618 = stop_gain
             st.markdown("""
             <div class="banner-neutro">
                 <div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO GATILHO (MERCADO LATERAL)</div>
@@ -260,7 +268,7 @@ if ativo:
                 fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
             )
 
-        if not sinais_validos.empty:
+        if sinal_atual_ativo:
             pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
             pos_stop = "top left" if direcao == "VENDA" else "bottom left"
 
@@ -287,8 +295,8 @@ if ativo:
         data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
 
         df_zoom = df_plot.iloc[idx_zoom_ini:]
-        y_min = min(df_zoom["Low"].min(), stop_gain if not sinais_validos.empty else df_zoom["Low"].min()) * 0.999
-        y_max = max(df_zoom["High"].max(), stop_loss if not sinais_validos.empty else df_zoom["High"].max()) * 1.001
+        y_min = min(df_zoom["Low"].min(), stop_gain if sinal_atual_ativo else df_zoom["Low"].min()) * 0.999
+        y_max = max(df_zoom["High"].max(), stop_loss if sinal_atual_ativo else df_zoom["High"].max()) * 1.001
 
         fig.update_layout(
             height=560,
@@ -314,9 +322,9 @@ if ativo:
 
         col_r1, col_r2, col_r3 = st.columns(3)
         with col_r1:
-            capital = st.number_input("💰 Banca / Saldo ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
+            capital = st.number_input(" Banca / Saldo ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
         with col_r2:
-            risco_pct = st.number_input("⚠️ Risco por Operação (%)", min_value=0.1, max_value=20.0, value=1.0, step=0.25)
+            risco_pct = st.number_input(" Risco por Operação (%)", min_value=0.1, max_value=20.0, value=1.0, step=0.25)
         with col_r3:
             tipo_contrato = st.selectbox(
                 " Tipo de Contrato",
