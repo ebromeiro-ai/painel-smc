@@ -56,7 +56,7 @@ st.markdown("""
 st.markdown("### 🎯 Painel SMC & Fluxo Quantitativo")
 
 # ==============================================================================
-# 1. RELÓGIO CIRCULAR 24H DAS SESSÕES MUNDIAIS + CRIPTO 24/7 (CENTRALIZADO)
+# 1. RELÓGIO CIRCULAR 24H COM NOMES CURVOS DENTRO DAS FAIXAS (ESTILO FOREX24HR)
 # ==============================================================================
 with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24/7", expanded=True):
     relogio_html = """
@@ -67,11 +67,11 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         body {
             margin: 0; padding: 14px 20px; background-color: #0b0e14; color: #e5e7eb;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 40px;
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 36px;
             border-radius: 12px; border: 1px solid #1f2937;
         }
-        .clock-box { position: relative; width: 320px; height: 320px; }
-        canvas { width: 320px; height: 320px; }
+        .clock-box { position: relative; width: 390px; height: 390px; }
+        canvas { width: 390px; height: 390px; }
         .info-box { flex: 1; min-width: 290px; max-width: 520px; padding: 4px 10px; }
         .status-header { font-size: 17px; font-weight: 800; margin-bottom: 8px; color: #ffffff; }
         .golden-pill {
@@ -93,18 +93,19 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         .badge-open { color: #00e676; font-weight: 700; font-size: 11.5px; }
         .badge-crypto { color: #fbbf24; font-weight: 700; font-size: 11.5px; }
         .badge-closed { color: #9ca3af; font-size: 11.5px; }
-        .legend { display: flex; gap: 12px; font-size: 11px; color: #9ca3af; margin-top: 6px; justify-content: center; }
+        .legend { display: flex; gap: 14px; font-size: 11px; color: #9ca3af; margin-top: 6px; justify-content: center; }
     </style>
     </head>
     <body>
         <div>
             <div class="clock-box">
-                <canvas id="forexClock" width="320" height="320"></canvas>
+                <canvas id="forexClock" width="390" height="390"></canvas>
             </div>
             <div class="legend">
-                <span><i class="dot dot-open"></i>Bolsa Aberta</span>
+                <span><i class="dot dot-open"></i>Aberto</span>
                 <span><i class="dot dot-crypto"></i>Cripto 24/7</span>
                 <span><i class="dot dot-closed"></i>Fechado</span>
+                <span>🕒 Horário Brasília (BRT)</span>
             </div>
         </div>
 
@@ -115,13 +116,15 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         </div>
 
     <script>
+    // Praças financeiras com horário BRT, raio do arco e rótulo curvo dentro da faixa
     const mercados = [
-        { nome: "🇦🇺 Sydney (ASX)",      inicio: 19.0, fim: 4.0,  raio: 56 },
-        { nome: "🇯🇵 Tóquio (TSE)",      inicio: 21.0, fim: 6.0,  raio: 69 },
-        { nome: "🇩🇪 Frankfurt (XETRA)", inicio: 4.0,  fim: 13.0, raio: 82 },
-        { nome: "🇬🇧 Londres (LSE)",     inicio: 5.0,  fim: 14.0, raio: 95 },
-        { nome: "🇧🇷 Brasil (B3)",       inicio: 9.0,  fim: 18.0, raio: 108 },
-        { nome: "🇺🇸 Nova York (NYSE)",  inicio: 10.0, fim: 19.0, raio: 121 }
+        { nome: "🇧🇷 Brasil (B3)",       label: "BRAZIL",    inicio: 9.0,  fim: 18.0, raio: 54 },
+        { nome: "🇦🇺 Sydney (ASX)",      label: "AUSTRALIA", inicio: 19.0, fim: 4.0,  raio: 69 },
+        { nome: "🇯🇵 Tóquio (TSE)",      label: "JAPAN",     inicio: 21.0, fim: 6.0,  raio: 84 },
+        { nome: "🇨🇳 Xangai (SSE)",      label: "CHINA",     inicio: 22.5, fim: 4.0,  raio: 99 },
+        { nome: "🇩🇪 Frankfurt (XETRA)", label: "FRANKFURT", inicio: 4.0,  fim: 13.0, raio: 114 },
+        { nome: "🇬🇧 Londres (LSE)",     label: "LONDON",    inicio: 5.0,  fim: 14.0, raio: 129 },
+        { nome: "🇺🇸 Nova York (NYSE)",  label: "NEW YORK",  inicio: 10.0, fim: 19.0, raio: 144 }
     ];
 
     function estaAberto(diaSemana, horaDec, m) {
@@ -135,6 +138,36 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         return ((h / 24) * Math.PI * 2) - (Math.PI / 2);
     }
 
+    // Desenha texto curvo letra por letra acompanhando o raio da faixa
+    function desenharTextoCurvo(ctx, texto, cx, cy, raio, anguloCentro, aberto) {
+        ctx.save();
+        ctx.font = "bold 8.5px sans-serif";
+        ctx.fillStyle = aberto ? "#06110a" : "#d1d5db";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // Verifica se o texto está na metade inferior (entre 0 e PI) para inverter e manter leitura natural
+        let angNorm = ((anguloCentro % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const naMetadeInferior = (angNorm > 0.15 && angNorm < Math.PI - 0.15);
+
+        const passoAngular = 6.2 / raio; // espaçamento proporcional entre caracteres
+        const larguraTotal = (texto.length - 1) * passoAngular;
+
+        for (let i = 0; i < texto.length; i++) {
+            const offset = naMetadeInferior
+                ? (larguraTotal / 2) - (i * passoAngular)
+                : -(larguraTotal / 2) + (i * passoAngular);
+            const ang = anguloCentro + offset;
+
+            ctx.save();
+            ctx.translate(cx + Math.cos(ang) * raio, cy + Math.sin(ang) * raio);
+            ctx.rotate(naMetadeInferior ? ang - Math.PI / 2 : ang + Math.PI / 2);
+            ctx.fillText(texto[i], 0, 0);
+            ctx.restore();
+        }
+        ctx.restore();
+    }
+
     function atualizarRelogio() {
         const agora = new Date();
         const dia = agora.getDay();
@@ -145,33 +178,54 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
 
         const canvas = document.getElementById("forexClock");
         const ctx = canvas.getContext("2d");
-        const cx = 160, cy = 160;
+        const cx = 195, cy = 195;
 
-        ctx.clearRect(0, 0, 320, 320);
+        ctx.clearRect(0, 0, 390, 390);
 
+        // Fundo circular escuro estilo Forex24hr
         ctx.beginPath();
-        ctx.arc(cx, cy, 152, 0, Math.PI * 2);
-        ctx.fillStyle = "#111622";
+        ctx.arc(cx, cy, 188, 0, Math.PI * 2);
+        ctx.fillStyle = "#0e1218";
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = "#1f2937";
         ctx.stroke();
 
-        ctx.beginPath();
-        ctx.arc(cx, cy, 131, 0, Math.PI * 2);
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "rgba(245, 158, 11, 0.35)";
-        ctx.stroke();
-
-        ctx.fillStyle = "#d1d5db";
-        ctx.font = "bold 10.5px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
+        // Linhas radiais sutis de hora em hora
         for (let i = 0; i < 24; i++) {
             const ang = horaParaAngulo(i);
-            ctx.fillText(i.toString(), cx + Math.cos(ang) * 141, cy + Math.sin(ang) * 141);
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(ang) * 40, cy + Math.sin(ang) * 40);
+            ctx.lineTo(cx + Math.cos(ang) * 165, cy + Math.sin(ang) * 165);
+            ctx.strokeStyle = "rgba(255,255,255,0.04)";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            // Tracinho externo da hora
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(ang) * 164, cy + Math.sin(ang) * 164);
+            ctx.lineTo(cx + Math.cos(ang) * 169, cy + Math.sin(ang) * 169);
+            ctx.strokeStyle = "#6b7280";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            // Números externos das 24 horas (0 a 23)
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 12px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(i.toString(), cx + Math.cos(ang) * 178, cy + Math.sin(ang) * 178);
+
+            // Números internos dos minutos a cada 2 horas (5, 10, 15... 60)
+            if (i % 2 === 0) {
+                const minLabel = i === 0 ? "60" : String((i / 2) * 5);
+                ctx.fillStyle = "#6b7280";
+                ctx.font = "bold 9px sans-serif";
+                ctx.fillText(minLabel, cx + Math.cos(ang) * 156, cy + Math.sin(ang) * 156);
+            }
         }
 
+        // Arcos concêntricos das bolsas + nome curvo dentro de cada faixa
         let abertosCount = 0;
         let listaHTML = `
             <div class="market-row" style="background: rgba(245, 158, 11, 0.08); padding: 6px; border-radius: 6px; margin-bottom: 4px;">
@@ -187,12 +241,20 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             if (m.nome.includes("Londres") && aberto) lonAberto = true;
             if (m.nome.includes("Nova York") && aberto) nyAberto = true;
 
+            const angIni = horaParaAngulo(m.inicio);
+            const angFim = horaParaAngulo(m.fim);
+
             ctx.beginPath();
-            ctx.arc(cx, cy, m.raio, horaParaAngulo(m.inicio), horaParaAngulo(m.fim));
-            ctx.lineWidth = 8;
-            ctx.lineCap = "round";
-            ctx.strokeStyle = aberto ? "rgba(0, 230, 118, 0.85)" : "#262d3d";
+            ctx.arc(cx, cy, m.raio, angIni, angFim);
+            ctx.lineWidth = 11.5;
+            ctx.lineCap = "butt";
+            ctx.strokeStyle = aberto ? "#00e676" : "#222936";
             ctx.stroke();
+
+            // Calcula o ângulo central da faixa para posicionar o nome do país dentro dela
+            const duracao = m.inicio < m.fim ? (m.fim - m.inicio) : (24 - m.inicio + m.fim);
+            const horaMeio = (m.inicio + duracao / 2) % 24;
+            desenharTextoCurvo(ctx, m.label, cx, cy, m.raio, horaParaAngulo(horaMeio), aberto);
 
             const horaStr = `${String(Math.floor(m.inicio)).padStart(2,'0')}:00 - ${String(Math.floor(m.fim)).padStart(2,'0')}:00`;
             listaHTML += `
@@ -223,34 +285,42 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             }
         }
 
+        // Ponteiro das Horas (24h - branco grosso)
         const angHora = horaParaAngulo(horaDec);
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(angHora) * 88, cy + Math.sin(angHora) * 88);
-        ctx.lineWidth = 4;
+        ctx.lineTo(cx + Math.cos(angHora) * 105, cy + Math.sin(angHora) * 105);
+        ctx.lineWidth = 4.5;
         ctx.lineCap = "round";
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
 
+        // Ponteiro dos Minutos (60m - branco longo)
         const angMin = ((min + seg / 60) / 60) * Math.PI * 2 - (Math.PI / 2);
         ctx.beginPath();
         ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + Math.cos(angMin) * 118, cy + Math.sin(angMin) * 118);
-        ctx.lineWidth = 2.8;
-        ctx.strokeStyle = "#e5e7eb";
+        ctx.lineTo(cx + Math.cos(angMin) * 148, cy + Math.sin(angMin) * 148);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#f3f4f6";
         ctx.stroke();
 
+        // Ponteiro dos Segundos (Laranja fino com contrapeso)
         const angSeg = (seg / 60) * Math.PI * 2 - (Math.PI / 2);
         ctx.beginPath();
-        ctx.moveTo(cx - Math.cos(angSeg) * 18, cy - Math.sin(angSeg) * 18);
-        ctx.lineTo(cx + Math.cos(angSeg) * 128, cy + Math.sin(angSeg) * 128);
+        ctx.moveTo(cx - Math.cos(angSeg) * 24, cy - Math.sin(angSeg) * 24);
+        ctx.lineTo(cx + Math.cos(angSeg) * 160, cy + Math.sin(angSeg) * 160);
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = "#f59e0b";
         ctx.stroke();
 
+        // Pino central
         ctx.beginPath();
-        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
         ctx.fillStyle = "#f59e0b";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = "#0e1218";
         ctx.fill();
     }
 
@@ -260,7 +330,7 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
     </body>
     </html>
     """
-    components.html(relogio_html, height=365)
+    components.html(relogio_html, height=435)
 
 # ==============================================================================
 # 2. BARRA LATERAL: SELETOR RÁPIDO DE ATIVOS E CALIBRAGEM
@@ -448,7 +518,7 @@ if ativo:
 
         decimais = 5 if df["Close"].iloc[-1] < 10 else 2
 
-        # Barra de Confluência Multi-Timeframe (HTML sem indentação para não quebrar no Streamlit)
+        # Barra de Confluência Multi-Timeframe
         mtf_dados = analisar_multitimeframe(ativo, hilo_len, adx_min)
         cards_mtf = "".join([
             f'<div class="card-mtf" style="border-top: 3px solid {tf_cor};">'
