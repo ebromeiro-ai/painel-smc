@@ -44,7 +44,7 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("### 🎯 Painel SMC & Fluxo Quantitativo")
+st.markdown("###  Painel SMC & Fluxo Quantitativo")
 
 # Barra Lateral: Ativo e Calibragem
 st.sidebar.header("⚙️ Configurações do Ativo")
@@ -61,7 +61,7 @@ opcoes_periodo = {
 }
 periodo = st.sidebar.selectbox("Período Histórico", opcoes_periodo[intervalo], index=len(opcoes_periodo[intervalo]) - 1)
 
-st.sidebar.subheader("🎛️ Calibragem dos Indicadores")
+st.sidebar.subheader(" Calibragem dos Indicadores")
 hilo_len = st.sidebar.slider("Período HiLo Activator", 5, 34, 13)
 swing_len = st.sidebar.slider("Sensibilidade SMC (Topos/Fundos)", 4, 15, 7)
 adx_min = st.sidebar.slider("ADX Mínimo (Força)", 15, 40, 20)
@@ -96,9 +96,11 @@ def calcular_indicadores(df, p_hilo):
     dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
     df["ADX"] = dx.ewm(alpha=1/14, adjust=False).mean()
 
+    # HiLo Activator com separação de estado (1 = Alta / Verde, -1 = Baixa / Vermelho)
     sma_high = df["High"].rolling(p_hilo).mean()
     sma_low = df["Low"].rolling(p_hilo).mean()
     hilo = np.zeros(len(df))
+    estados = np.zeros(len(df))
     estado = 1
     for i in range(1, len(df)):
         if df["Close"].iloc[i] > sma_high.iloc[i - 1]:
@@ -106,7 +108,12 @@ def calcular_indicadores(df, p_hilo):
         elif df["Close"].iloc[i] < sma_low.iloc[i - 1]:
             estado = -1
         hilo[i] = sma_low.iloc[i] if estado == 1 else sma_high.iloc[i]
+        estados[i] = estado
+
     df["HILO"] = hilo
+    df["HILO_ESTADO"] = estados
+    df["HILO_ALTA"] = np.where(df["HILO_ESTADO"] == 1, df["HILO"], np.nan)
+    df["HILO_BAIXA"] = np.where(df["HILO_ESTADO"] == -1, df["HILO"], np.nan)
     return df
 
 def detectar_smc(df, janela):
@@ -234,9 +241,15 @@ if ativo:
             increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
         ), row=1, col=1)
 
+        # HiLo Verde (Tendência de Alta) e HiLo Vermelho (Tendência de Baixa)
         fig.add_trace(go.Scatter(
-            x=df_plot.index, y=df_plot["HILO"], mode="lines", name=f"HiLo ({hilo_len})",
-            line=dict(color="#ffab00", width=1.8)
+            x=df_plot.index, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
+            line=dict(color="#00e676", width=2.2), connectgaps=False
+        ), row=1, col=1)
+
+        fig.add_trace(go.Scatter(
+            x=df_plot.index, y=df_plot["HILO_BAIXA"], mode="lines", name=f"HiLo Baixa ({hilo_len})",
+            line=dict(color="#ff5252", width=2.2), connectgaps=False
         ), row=1, col=1)
 
         for ob in obs[-6:]:
@@ -297,7 +310,7 @@ if ativo:
         # CALCULADORA DE GESTÃO DE RISCO E TAMANHO DE LOTE (VISÍVEL NA TELA PRINCIPAL)
         # ==============================================================================
         st.markdown("---")
-        st.markdown("#### 🧮 Calculadora de Risco & Tamanho de Lote (MT5 / Corretora)")
+        st.markdown("####  Calculadora de Risco & Tamanho de Lote (MT5 / Corretora)")
 
         col_r1, col_r2, col_r3 = st.columns(3)
         with col_r1:
@@ -306,7 +319,7 @@ if ativo:
             risco_pct = st.number_input("⚠️ Risco por Operação (%)", min_value=0.1, max_value=20.0, value=1.0, step=0.25)
         with col_r3:
             tipo_contrato = st.selectbox(
-                "📊 Tipo de Contrato",
+                " Tipo de Contrato",
                 ["Forex (1 Lote = 100.000 unid.)", "Ouro XAU/USD (1 Lote = 100 oz)", "Ações / Cripto (Unidades Diretas)"]
             )
 
@@ -346,7 +359,7 @@ if ativo:
         """, unsafe_allow_html=True)
 
         # Histórico dos Últimos Gatilhos
-        st.markdown("#### 📜 Histórico dos Últimos Gatilhos (Viradas de Tendência)")
+        st.markdown("####  Histórico dos Últimos Gatilhos (Viradas de Tendência)")
         if not gatilhos_unicos.empty:
             hist = gatilhos_unicos[["Sinal", "Close", "ADX", "ATR"]].tail(10).iloc[::-1].copy()
             hist.index = hist.index.strftime("%d/%m/%Y %H:%M")
