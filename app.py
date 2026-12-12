@@ -116,7 +116,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         </div>
 
     <script>
-    // Praças financeiras com horário BRT, raio do arco e rótulo curvo dentro da faixa
     const mercados = [
         { nome: "🇧🇷 Brasil (B3)",       label: "BRAZIL",    inicio: 9.0,  fim: 18.0, raio: 54 },
         { nome: "🇦🇺 Sydney (ASX)",      label: "AUSTRALIA", inicio: 19.0, fim: 4.0,  raio: 69 },
@@ -138,7 +137,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         return ((h / 24) * Math.PI * 2) - (Math.PI / 2);
     }
 
-    // Desenha texto curvo letra por letra acompanhando o raio da faixa
     function desenharTextoCurvo(ctx, texto, cx, cy, raio, anguloCentro, aberto) {
         ctx.save();
         ctx.font = "bold 8.5px sans-serif";
@@ -146,11 +144,10 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
-        // Verifica se o texto está na metade inferior (entre 0 e PI) para inverter e manter leitura natural
         let angNorm = ((anguloCentro % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
         const naMetadeInferior = (angNorm > 0.15 && angNorm < Math.PI - 0.15);
 
-        const passoAngular = 6.2 / raio; // espaçamento proporcional entre caracteres
+        const passoAngular = 6.2 / raio;
         const larguraTotal = (texto.length - 1) * passoAngular;
 
         for (let i = 0; i < texto.length; i++) {
@@ -182,7 +179,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
 
         ctx.clearRect(0, 0, 390, 390);
 
-        // Fundo circular escuro estilo Forex24hr
         ctx.beginPath();
         ctx.arc(cx, cy, 188, 0, Math.PI * 2);
         ctx.fillStyle = "#0e1218";
@@ -191,7 +187,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         ctx.strokeStyle = "#1f2937";
         ctx.stroke();
 
-        // Linhas radiais sutis de hora em hora
         for (let i = 0; i < 24; i++) {
             const ang = horaParaAngulo(i);
             ctx.beginPath();
@@ -201,7 +196,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             ctx.lineWidth = 1;
             ctx.stroke();
 
-            // Tracinho externo da hora
             ctx.beginPath();
             ctx.moveTo(cx + Math.cos(ang) * 164, cy + Math.sin(ang) * 164);
             ctx.lineTo(cx + Math.cos(ang) * 169, cy + Math.sin(ang) * 169);
@@ -209,14 +203,12 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             ctx.lineWidth = 1.5;
             ctx.stroke();
 
-            // Números externos das 24 horas (0 a 23)
             ctx.fillStyle = "#ffffff";
             ctx.font = "bold 12px sans-serif";
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.fillText(i.toString(), cx + Math.cos(ang) * 178, cy + Math.sin(ang) * 178);
 
-            // Números internos dos minutos a cada 2 horas (5, 10, 15... 60)
             if (i % 2 === 0) {
                 const minLabel = i === 0 ? "60" : String((i / 2) * 5);
                 ctx.fillStyle = "#6b7280";
@@ -225,7 +217,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             }
         }
 
-        // Arcos concêntricos das bolsas + nome curvo dentro de cada faixa
         let abertosCount = 0;
         let listaHTML = `
             <div class="market-row" style="background: rgba(245, 158, 11, 0.08); padding: 6px; border-radius: 6px; margin-bottom: 4px;">
@@ -251,7 +242,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             ctx.strokeStyle = aberto ? "#00e676" : "#222936";
             ctx.stroke();
 
-            // Calcula o ângulo central da faixa para posicionar o nome do país dentro dela
             const duracao = m.inicio < m.fim ? (m.fim - m.inicio) : (24 - m.inicio + m.fim);
             const horaMeio = (m.inicio + duracao / 2) % 24;
             desenharTextoCurvo(ctx, m.label, cx, cy, m.raio, horaParaAngulo(horaMeio), aberto);
@@ -285,7 +275,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
             }
         }
 
-        // Ponteiro das Horas (24h - branco grosso)
         const angHora = horaParaAngulo(horaDec);
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -295,7 +284,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
 
-        // Ponteiro dos Minutos (60m - branco longo)
         const angMin = ((min + seg / 60) / 60) * Math.PI * 2 - (Math.PI / 2);
         ctx.beginPath();
         ctx.moveTo(cx, cy);
@@ -304,7 +292,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         ctx.strokeStyle = "#f3f4f6";
         ctx.stroke();
 
-        // Ponteiro dos Segundos (Laranja fino com contrapeso)
         const angSeg = (seg / 60) * Math.PI * 2 - (Math.PI / 2);
         ctx.beginPath();
         ctx.moveTo(cx - Math.cos(angSeg) * 24, cy - Math.sin(angSeg) * 24);
@@ -313,7 +300,6 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Cripto 24
         ctx.strokeStyle = "#f59e0b";
         ctx.stroke();
 
-        // Pino central
         ctx.beginPath();
         ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
         ctx.fillStyle = "#f59e0b";
@@ -588,7 +574,7 @@ if ativo:
             expansao_1618 = stop_gain
             st.markdown('<div class="banner-neutro"><div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO PRIMEIRO GATILHO</div><div style="font-size: 13px; margin-top: 4px;">Nenhum sinal direcional registrado no período selecionado.</div></div>', unsafe_allow_html=True)
 
-        # Gráfico Interativo de Alta Nitidez
+        # Gráfico Interativo com Zoom Fluido (Estilo TradingView / MT5)
         fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.78, 0.22])
 
         inicio_plot = max(hilo_len, 15)
@@ -645,25 +631,31 @@ if ativo:
         data_zoom_ini = df_plot.index[idx_zoom_ini]
         data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
 
-        df_zoom = df_plot.iloc[idx_zoom_ini:]
-        y_min = min(df_zoom["Low"].min(), stop_gain if tem_plano else df_zoom["Low"].min()) * 0.999
-        y_max = max(df_zoom["High"].max(), stop_loss if tem_plano else df_zoom["High"].max()) * 1.001
-
         fig.update_layout(
-            height=550,
+            height=560,
             paper_bgcolor="#0e1117",
             plot_bgcolor="#131722",
             font=dict(color="#d1d4dc"),
             xaxis_rangeslider_visible=False,
+            dragmode="pan",
+            uirevision=f"{ativo}_{intervalo}",
             margin=dict(l=5, r=5, t=25, b=10),
             legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
-            xaxis=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
-            xaxis2=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
-            yaxis=dict(range=[y_min, y_max], gridcolor="#1e222d", side="right"),
-            yaxis2=dict(gridcolor="#1e222d", side="right")
+            xaxis=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d", fixedrange=False),
+            xaxis2=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d", fixedrange=False),
+            yaxis=dict(autorange=True, gridcolor="#1e222d", side="right", fixedrange=False),
+            yaxis2=dict(autorange=True, gridcolor="#1e222d", side="right", fixedrange=False)
         )
 
-        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(
+            fig,
+            use_container_width=True,
+            config={
+                "scrollZoom": True,
+                "displayModeBar": "hover",
+                "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"]
+            }
+        )
 
         # ==============================================================================
         # 3. CALCULADORA DE RISCO, TAMANHO DE LOTE E SAÍDA PARCIAL
