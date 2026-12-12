@@ -456,4 +456,221 @@ if ativo:
             f'<div style="font-size: 14px; font-weight: 800; color: {tf_cor}; margin: 2px 0;">{tf_txt}</div>'
             f'<div style="font-size: 11px; color: #9ca3af;">{tf_adx}</div>'
             f'</div>'
-            for tf
+            for tf_nome, tf_txt, tf_cor, tf_adx in mtf_dados
+        ])
+        st.markdown(f'<div class="grid-mtf">{cards_mtf}</div>', unsafe_allow_html=True)
+
+        inicio_zoom_calc = max(0, len(df) - velas_zoom)
+        df_recente = df.iloc[inicio_zoom_calc:]
+        topos_recentes = [t[1] for t in topos if t[0] >= df_recente.index[0]]
+        fundos_recentes = [f[1] for f in fundos if f[0] >= df_recente.index[0]]
+
+        topo_ref = topos_recentes[-1] if topos_recentes else df_recente["High"].max()
+        fundo_ref = fundos_recentes[-1] if fundos_recentes else df_recente["Low"].min()
+        amplitude_fib = abs(topo_ref - fundo_ref)
+
+        tem_plano = not gatilhos_unicos.empty
+        if tem_plano:
+            gatilho_exato = gatilhos_unicos.iloc[-1]
+            data_sinal = gatilhos_unicos.index[-1]
+            direcao = gatilho_exato["Sinal"]
+            entrada = gatilho_exato["Close"]
+            risco = gatilho_exato["ATR"] * mult_atr
+            adx_agora = df["ADX"].iloc[-1]
+            hilo_favor = (direcao == "COMPRA" and df["HILO_ESTADO"].iloc[-1] == 1) or (direcao == "VENDA" and df["HILO_ESTADO"].iloc[-1] == -1)
+
+            if direcao == "COMPRA":
+                stop_loss = entrada - risco
+                alvo_parcial = entrada + (risco * 1.5)
+                stop_gain = entrada + (risco * rr_alvo)
+                expansao_1618 = max(topo_ref, entrada) + (amplitude_fib * 0.618)
+                saida_tecnica = f"Perda do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
+                classe_banner = "banner-compra" if hilo_favor else "banner-neutro"
+                status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"ACOMPANHANDO POSIÇÃO (ADX {adx_agora:.1f})"
+                icone_dir = f"🟢 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
+            else:
+                stop_loss = entrada + risco
+                alvo_parcial = entrada - (risco * 1.5)
+                stop_gain = entrada - (risco * rr_alvo)
+                expansao_1618 = min(fundo_ref, entrada) - (amplitude_fib * 0.618)
+                saida_tecnica = f"Superação do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
+                classe_banner = "banner-venda" if hilo_favor else "banner-neutro"
+                status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"ACOMPANHANDO POSIÇÃO (ADX {adx_agora:.1f})"
+                icone_dir = f"🔴 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
+
+            st.markdown(f'<div class="{classe_banner}"><div style="font-size: 20px; font-weight: 800; letter-spacing: 0.5px;">{icone_dir}</div><div style="font-size: 13px; opacity: 0.95; margin-top: 4px;">Ativo: <b>{ativo.upper()}</b> ({intervalo}) &nbsp;|&nbsp; Gatilho: <b>{data_sinal.strftime("%d/%m %H:%M")}</b> &nbsp;|&nbsp; Trailing Stop: <b>{saida_tecnica}</b></div></div>', unsafe_allow_html=True)
+
+            st.markdown(
+                f'<div class="grid-plano">'
+                f'<div class="card-valor"><div class="card-titulo">Preço Atual</div><div class="card-numero">{df["Close"].iloc[-1]:.{decimais}f}</div></div>'
+                f'<div class="card-valor" style="border-color: #00bcd4;"><div class="card-titulo" style="color: #00e5ff;">Entrada (Gatilho)</div><div class="card-numero" style="color: #00e5ff;">{entrada:.{decimais}f}</div></div>'
+                f'<div class="card-valor" style="border-color: #ff5252;"><div class="card-titulo" style="color: #ff5252;">Stop Loss</div><div class="card-numero" style="color: #ff5252;">{stop_loss:.{decimais}f}</div></div>'
+                f'<div class="card-valor" style="border-color: #fbbf24;"><div class="card-titulo" style="color: #fbbf24;">Parcial 50% (1.5x)</div><div class="card-numero" style="color: #fbbf24;">{alvo_parcial:.{decimais}f}</div></div>'
+                f'<div class="card-valor" style="border-color: #00e676;"><div class="card-titulo" style="color: #00e676;">Stop Gain ({rr_alvo}x)</div><div class="card-numero" style="color: #00e676;">{stop_gain:.{decimais}f}</div></div>'
+                f'<div class="card-valor" style="border-color: #e040fb;"><div class="card-titulo" style="color: #ea80fc;">Expansão 161.8%</div><div class="card-numero" style="color: #ea80fc;">{expansao_1618:.{decimais}f}</div></div>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+        else:
+            entrada = df["Close"].iloc[-1]
+            stop_loss = entrada - (df["ATR"].iloc[-1] * mult_atr)
+            stop_gain = entrada + (df["ATR"].iloc[-1] * mult_atr * rr_alvo)
+            expansao_1618 = stop_gain
+            st.markdown('<div class="banner-neutro"><div style="font-size: 18px; font-weight: 700;">⚪ AGUARDANDO PRIMEIRO GATILHO</div><div style="font-size: 13px; margin-top: 4px;">Nenhum sinal direcional registrado no período selecionado.</div></div>', unsafe_allow_html=True)
+
+        # Gráfico Interativo de Alta Nitidez
+        fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.78, 0.22])
+
+        inicio_plot = max(hilo_len, 15)
+        df_plot = df.iloc[inicio_plot:]
+
+        fig.add_trace(go.Candlestick(
+            x=df_plot.index, open=df_plot["Open"], high=df_plot["High"],
+            low=df_plot["Low"], close=df_plot["Close"], name="Preço",
+            increasing_line_color="#00e676", decreasing_line_color="#ff5252",
+            increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
+        ), row=1, col=1)
+
+        fig.add_trace(go.Scatter(
+            x=df_plot.index, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
+            line=dict(color="#00e676", width=2.2), connectgaps=False
+        ), row=1, col=1)
+
+        fig.add_trace(go.Scatter(
+            x=df_plot.index, y=df_plot["HILO_BAIXA"], mode="lines", name=f"HiLo Baixa ({hilo_len})",
+            line=dict(color="#ff5252", width=2.2), connectgaps=False
+        ), row=1, col=1)
+
+        for ob in obs[-6:]:
+            cor_ob = "rgba(0, 230, 118, 0.18)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.18)"
+            borda_ob = "rgba(0, 230, 118, 0.45)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.45)"
+            fig.add_shape(
+                type="rect", x0=ob["data"], x1=df_plot.index[-1], y0=ob["bottom"], y1=ob["top"],
+                fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
+            )
+
+        if tem_plano:
+            pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
+            pos_stop = "top left" if direcao == "VENDA" else "bottom left"
+
+            niveis = [
+                (entrada, "#00e5ff", "solid", f"ENTRADA: {entrada:.{decimais}f}", pos_entrada),
+                (stop_loss, "#ff5252", "dash", f"STOP LOSS: {stop_loss:.{decimais}f}", pos_stop),
+                (stop_gain, "#00e676", "dash", f"STOP GAIN: {stop_gain:.{decimais}f}", "top left"),
+                (expansao_1618, "#ea80fc", "dot", f"EXPANSÃO 161.8%: {expansao_1618:.{decimais}f}", "bottom left")
+            ]
+            for valor, cor, estilo, texto, pos in niveis:
+                fig.add_hline(
+                    y=valor, line_color=cor, line_dash=estilo, line_width=1.6,
+                    annotation_text=texto, annotation_position=pos,
+                    annotation_font=dict(color=cor, size=11), row=1, col=1
+                )
+
+        fig.add_trace(go.Scatter(
+            x=df_plot.index, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
+        ), row=2, col=1)
+        fig.add_hline(y=adx_min, line_dash="dash", line_color="#787b86", row=2, col=1)
+
+        idx_zoom_ini = max(0, len(df_plot) - velas_zoom)
+        data_zoom_ini = df_plot.index[idx_zoom_ini]
+        data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
+
+        df_zoom = df_plot.iloc[idx_zoom_ini:]
+        y_min = min(df_zoom["Low"].min(), stop_gain if tem_plano else df_zoom["Low"].min()) * 0.999
+        y_max = max(df_zoom["High"].max(), stop_loss if tem_plano else df_zoom["High"].max()) * 1.001
+
+        fig.update_layout(
+            height=550,
+            paper_bgcolor="#0e1117",
+            plot_bgcolor="#131722",
+            font=dict(color="#d1d4dc"),
+            xaxis_rangeslider_visible=False,
+            margin=dict(l=5, r=5, t=25, b=10),
+            legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+            xaxis=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
+            xaxis2=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1e222d"),
+            yaxis=dict(range=[y_min, y_max], gridcolor="#1e222d", side="right"),
+            yaxis2=dict(gridcolor="#1e222d", side="right")
+        )
+
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+        # ==============================================================================
+        # 3. CALCULADORA DE RISCO, TAMANHO DE LOTE E SAÍDA PARCIAL
+        # ==============================================================================
+        st.markdown("---")
+        st.markdown("#### 🧮 Calculadora de Risco, Tamanho de Lote & Saída Parcial")
+
+        default_contrato = 2 if "-USD" in ativo.upper() or ".SA" in ativo.upper() else (1 if "GC=F" in ativo.upper() else 0)
+        col_r1, col_r2, col_r3 = st.columns(3)
+        with col_r1:
+            capital = st.number_input("💰 Banca / Saldo ($ ou R$)", min_value=10.0, value=1000.0, step=100.0)
+        with col_r2:
+            risco_pct = st.number_input("⚠️ Risco por Operação (%)", min_value=0.1, max_value=20.0, value=1.0, step=0.25)
+        with col_r3:
+            tipo_contrato = st.selectbox(
+                "📊 Tipo de Contrato",
+                ["Forex (1 Lote = 100.000 unid.)", "Ouro XAU/USD (1 Lote = 100 oz)", "Cripto / Ações (Unidades Diretas)"],
+                index=default_contrato
+            )
+
+        risco_dinheiro = capital * (risco_pct / 100.0)
+        distancia_stop = abs(entrada - stop_loss)
+
+        if distancia_stop > 0:
+            unidades_totais = risco_dinheiro / distancia_stop
+            if "Forex" in tipo_contrato:
+                lote_final = unidades_totais / 100000.0
+                label_lote = f"{lote_final:.2f} Lotes"
+                label_parcial = f"{lote_final/2:.2f} Lotes"
+            elif "Ouro" in tipo_contrato:
+                lote_final = unidades_totais / 100.0
+                label_lote = f"{lote_final:.2f} Lotes"
+                label_parcial = f"{lote_final/2:.2f} Lotes"
+            else:
+                label_lote = f"{unidades_totais:.4f} Unid."
+                label_parcial = f"{unidades_totais/2:.4f} Unid."
+        else:
+            label_lote = "0.00"
+            label_parcial = "0.00"
+
+        lucro_estimado = risco_dinheiro * rr_alvo
+
+        st.markdown(
+            f'<div class="grid-plano" style="margin-top: 10px;">'
+            f'<div class="card-risco-destaque" style="border-color: #ff5252;"><div class="card-titulo" style="color: #ff5252;">Risco Máximo (Stop Loss)</div><div class="card-numero" style="color: #ff5252;">- {risco_dinheiro:.2f}</div></div>'
+            f'<div class="card-risco-destaque" style="border-color: #3b82f6; background-color: #172033;"><div class="card-titulo" style="color: #60a5fa;">Tamanho Total da Ordem</div><div class="card-numero" style="color: #60a5fa;">{label_lote}</div></div>'
+            f'<div class="card-risco-destaque" style="border-color: #fbbf24;"><div class="card-titulo" style="color: #fbbf24;">Parcial 50% (Alvo 1.5x)</div><div class="card-numero" style="color: #fbbf24;">{label_parcial} (+{risco_dinheiro*0.75:.2f})</div></div>'
+            f'<div class="card-risco-destaque" style="border-color: #00e676;"><div class="card-titulo" style="color: #00e676;">Alvo Final ({rr_alvo}x)</div><div class="card-numero" style="color: #00e676;">+ {lucro_estimado:.2f}</div></div>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+
+        # ==============================================================================
+        # 4. PLACAR DE BACKTEST DA CALIBRAGEM + HISTÓRICO DOS ÚLTIMOS GATILHOS
+        # ==============================================================================
+        total_ops, wins, losses, win_rate, saldo_r = simular_backtest(df, gatilhos_unicos, mult_atr, rr_alvo)
+        cor_saldo = "#00e676" if saldo_r >= 0 else "#ff5252"
+
+        st.markdown("#### 📊 Auditoria de Performance (Backtest da Calibragem Atual)")
+        st.markdown(
+            f'<div class="grid-plano">'
+            f'<div class="card-valor"><div class="card-titulo">Sinais Testados</div><div class="card-numero">{total_ops} ops ({wins}W / {losses}L)</div></div>'
+            f'<div class="card-valor"><div class="card-titulo">Taxa de Acerto (Win Rate)</div><div class="card-numero" style="color: #00e5ff;">{win_rate:.1f}%</div></div>'
+            f'<div class="card-valor" style="border-color: {cor_saldo};"><div class="card-titulo">Resultado Acumulado</div><div class="card-numero" style="color: {cor_saldo};">{saldo_r:+.1f} R (Riscos)</div></div>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+
+        st.markdown("#### 📜 Histórico dos Últimos Gatilhos (Viradas de Tendência)")
+        if not gatilhos_unicos.empty:
+            hist = gatilhos_unicos[["Sinal", "Close", "ADX", "ATR"]].tail(10).iloc[::-1].copy()
+            hist.index = hist.index.strftime("%d/%m/%Y %H:%M")
+            hist["Sinal"] = hist["Sinal"].map({"COMPRA": "🟢 COMPRA", "VENDA": "🔴 VENDA"})
+            hist["Close"] = hist["Close"].map(lambda x: f"{x:.{decimais}f}")
+            hist["ADX"] = hist["ADX"].map(lambda x: f"{x:.1f}")
+            hist["ATR"] = hist["ATR"].map(lambda x: f"{x:.{decimais}f}")
+            hist.columns = ["Direção", "Preço Gatilho", "Força ADX", "Volatilidade ATR"]
+            st.dataframe(hist, use_container_width=True)
+        else:
+            st.caption("Nenhuma virada recente registrada no período selecionado.")
