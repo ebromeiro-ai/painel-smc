@@ -1414,11 +1414,15 @@ if ativo:
                     sVwap.setData(vwapData);
                 }}
 
-                // Histograma Normalizado RVOL (Volume Relativo) no Rodapé
+                // Histograma Normalizado RVOL (Volume Relativo) travado nos 18% inferiores
                 const rvolSeries = chart.addHistogramSeries({{
                     priceFormat: {{ type: 'price', precision: 2, minMove: 0.01 }},
-                    priceScaleId: '',
-                    scaleMargins: {{ top: 0.80, bottom: 0 }}
+                    priceScaleId: 'rvol_scale',
+                    lastValueVisible: false,
+                    priceLineVisible: false
+                }});
+                chart.priceScale('rvol_scale').applyOptions({{
+                    scaleMargins: {{ top: 0.82, bottom: 0.0 }}
                 }});
                 rvolSeries.setData(rvolData);
 
