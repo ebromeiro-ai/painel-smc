@@ -284,10 +284,10 @@ ativos_favoritos = [
     "VALE3.SA (Vale)",
     "Outro (Digitar Código)"
 ]
-escolha_ativo = st.sidebar.selectbox("Ativo em Operação", ativos_favoritos, index=2)
+escolha_ativo = st.sidebar.selectbox("Ativo em Operação", ativos_favoritos, index=3)
 ativo = st.sidebar.text_input("Código Yahoo Finance", value="GBPUSD=X") if "Outro" in escolha_ativo else escolha_ativo.split(" ")[0]
 
-intervalo = st.sidebar.selectbox("Tempo Gráfico Principal", ["1m", "5m", "15m", "1h", "1d"], index=1)
+intervalo = st.sidebar.selectbox("Tempo Gráfico Principal", ["1m", "5m", "15m", "1h", "1d"], index=2)
 opcoes_periodo = {"1m": ["1d", "5d"], "5m": ["5d", "1mo"], "15m": ["5d", "1mo"], "1h": ["1mo", "3mo", "6mo"], "1d": ["3mo", "6mo", "1y", "2y"]}
 periodo = st.sidebar.selectbox("Janela Histórica", opcoes_periodo[intervalo], index=len(opcoes_periodo[intervalo]) - 1)
 
@@ -297,7 +297,7 @@ swing_len = st.sidebar.slider("Sensibilidade SMC (Topos/Fundos)", 4, 15, 7)
 adx_min = st.sidebar.slider("ADX Mínimo (Força)", 15, 40, 20)
 mult_atr = st.sidebar.number_input("Multiplicador Stop Loss (ATR)", value=1.5, step=0.5)
 rr_alvo = st.sidebar.number_input("Alvo Stop Gain (Risco x Retorno)", value=2.5, step=0.5)
-velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom", 30, 180, 65)
+velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom", 30, 200, 80)
 
 st.sidebar.subheader("🔬 Camadas Institucionais")
 mostrar_emas = st.sidebar.checkbox("Malha EMA 9 & EMA 21", value=True)
@@ -969,51 +969,57 @@ if ativo:
                 expansao_1618 = stop_gain
                 st.markdown('<div class="banner-neutro"><div style="font-size: 16px; font-weight: 700;">⚪ AGUARDANDO PRIMEIRO GATILHO</div></div>', unsafe_allow_html=True)
 
+            # ==================================================================
+            # GRÁFICO CONTÍNUO SEM BURACOS DE FIM DE SEMANA (EIXO CATEGÓRICO)
+            # ==================================================================
             fig = make_subplots(
                 rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.025,
                 row_heights=[0.68, 0.14, 0.18]
             )
 
             inicio_plot = max(hilo_len, 15)
-            df_plot = df.iloc[inicio_plot:]
+            df_plot = df.iloc[inicio_plot:].copy()
+            x_labels = df_plot.index.strftime("%d/%m %H:%M")
+            mapa_x = dict(zip(df_plot.index, x_labels))
+            x_fim_label = x_labels[-1]
 
             fig.add_trace(go.Candlestick(
-                x=df_plot.index, open=df_plot["Open"], high=df_plot["High"],
+                x=x_labels, open=df_plot["Open"], high=df_plot["High"],
                 low=df_plot["Low"], close=df_plot["Close"], name="Preço",
                 increasing_line_color="#00e676", decreasing_line_color="#ff5252",
                 increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
             ), row=1, col=1)
 
             fig.add_trace(go.Scatter(
-                x=df_plot.index, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
+                x=x_labels, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
                 line=dict(color="#00e676", width=2.2), connectgaps=False
             ), row=1, col=1)
             fig.add_trace(go.Scatter(
-                x=df_plot.index, y=df_plot["HILO_BAIXA"], mode="lines", name=f"HiLo Baixa ({hilo_len})",
+                x=x_labels, y=df_plot["HILO_BAIXA"], mode="lines", name=f"HiLo Baixa ({hilo_len})",
                 line=dict(color="#ff5252", width=2.2), connectgaps=False
             ), row=1, col=1)
 
             if mostrar_emas:
                 fig.add_trace(go.Scatter(
-                    x=df_plot.index, y=df_plot["EMA9"], mode="lines", name="EMA 9",
+                    x=x_labels, y=df_plot["EMA9"], mode="lines", name="EMA 9",
                     line=dict(color="#facc15", width=1.2)
                 ), row=1, col=1)
                 fig.add_trace(go.Scatter(
-                    x=df_plot.index, y=df_plot["EMA21"], mode="lines", name="EMA 21",
+                    x=x_labels, y=df_plot["EMA21"], mode="lines", name="EMA 21",
                     line=dict(color="#a855f7", width=1.3)
                 ), row=1, col=1)
 
             if mostrar_vwap:
                 fig.add_trace(go.Scatter(
-                    x=df_plot.index, y=df_plot["VWAP"], mode="lines", name="VWAP",
+                    x=x_labels, y=df_plot["VWAP"], mode="lines", name="VWAP",
                     line=dict(color="#38bdf8", width=1.7)
                 ), row=1, col=1)
                 fig.add_trace(go.Scatter(
-                    x=df_plot.index, y=df_plot["VWAP_UP"], mode="lines", name="VWAP +1.5σ",
+                    x=x_labels, y=df_plot["VWAP_UP"], mode="lines", name="VWAP +1.5σ",
                     line=dict(color="rgba(56, 189, 248, 0.35)", width=1, dash="dot"), showlegend=False
                 ), row=1, col=1)
                 fig.add_trace(go.Scatter(
-                    x=df_plot.index, y=df_plot["VWAP_DN"], mode="lines", name="VWAP -1.5σ",
+                    x=x_labels, y=df_plot["VWAP_DN"], mode="lines", name="VWAP -1.5σ",
                     line=dict(color="rgba(56, 189, 248, 0.35)", width=1, dash="dot"),
                     fill="tonexty", fillcolor="rgba(56, 189, 248, 0.04)", showlegend=False
                 ), row=1, col=1)
@@ -1044,32 +1050,34 @@ if ativo:
             vendas_p = gat_plot[gat_plot["Sinal"] == "VENDA"]
             if not compras_p.empty:
                 fig.add_trace(go.Scatter(
-                    x=compras_p.index, y=compras_p["Low"] - compras_p["ATR"] * 0.45,
+                    x=compras_p.index.strftime("%d/%m %H:%M"), y=compras_p["Low"] - compras_p["ATR"] * 0.45,
                     mode="markers", name="Sinal Compra",
                     marker=dict(symbol="triangle-up", size=11, color="#00e676", line=dict(width=1, color="#052e16"))
                 ), row=1, col=1)
             if not vendas_p.empty:
                 fig.add_trace(go.Scatter(
-                    x=vendas_p.index, y=vendas_p["High"] + vendas_p["ATR"] * 0.45,
+                    x=vendas_p.index.strftime("%d/%m %H:%M"), y=vendas_p["High"] + vendas_p["ATR"] * 0.45,
                     mode="markers", name="Sinal Venda",
                     marker=dict(symbol="triangle-down", size=11, color="#ff5252", line=dict(width=1, color="#450a0a"))
                 ), row=1, col=1)
 
             for ob in obs[-4:]:
-                cor_ob = "rgba(0, 230, 118, 0.14)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.14)"
-                borda_ob = "rgba(0, 230, 118, 0.4)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.4)"
-                fig.add_shape(
-                    type="rect", x0=ob["data"], x1=df_plot.index[-1], y0=ob["bottom"], y1=ob["top"],
-                    fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
-                )
+                if ob["data"] in mapa_x:
+                    cor_ob = "rgba(0, 230, 118, 0.14)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.14)"
+                    borda_ob = "rgba(0, 230, 118, 0.4)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.4)"
+                    fig.add_shape(
+                        type="rect", x0=mapa_x[ob["data"]], x1=x_fim_label, y0=ob["bottom"], y1=ob["top"],
+                        fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
+                    )
 
             if mostrar_fvg:
                 for fvg in fvgs:
-                    cor_fvg = "rgba(251, 191, 36, 0.13)" if fvg["tipo"] == 1 else "rgba(192, 132, 252, 0.13)"
-                    fig.add_shape(
-                        type="rect", x0=fvg["data"], x1=df_plot.index[-1], y0=fvg["bottom"], y1=fvg["top"],
-                        fillcolor=cor_fvg, line=dict(width=0), row=1, col=1
-                    )
+                    if fvg["data"] in mapa_x:
+                        cor_fvg = "rgba(251, 191, 36, 0.13)" if fvg["tipo"] == 1 else "rgba(192, 132, 252, 0.13)"
+                        fig.add_shape(
+                            type="rect", x0=mapa_x[fvg["data"]], x1=x_fim_label, y0=fvg["bottom"], y1=fvg["top"],
+                            fillcolor=cor_fvg, line=dict(width=0), row=1, col=1
+                        )
 
             if tem_plano:
                 pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
@@ -1088,28 +1096,17 @@ if ativo:
 
             cores_vol = np.where(df_plot["Close"] >= df_plot["Open"], "rgba(0, 230, 118, 0.55)", "rgba(255, 82, 82, 0.55)")
             fig.add_trace(go.Bar(
-                x=df_plot.index, y=df_plot["Volume"], name="Volume",
+                x=x_labels, y=df_plot["Volume"], name="Volume",
                 marker_color=cores_vol, showlegend=False
             ), row=2, col=1)
 
             fig.add_trace(go.Scatter(
-                x=df_plot.index, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
+                x=x_labels, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
             ), row=3, col=1)
             fig.add_hline(y=adx_min, line_dash="dash", line_color="#787b86", row=3, col=1)
 
-            idx_zoom_ini = max(0, len(df_plot) - velas_zoom)
-            data_zoom_ini = df_plot.index[idx_zoom_ini]
-            data_zoom_fim = df_plot.index[-1] + (df_plot.index[-1] - df_plot.index[-2]) * 4
-
-            df_zoom = df_plot.iloc[idx_zoom_ini:]
-            y_candidatos_min = [df_zoom["Low"].min()]
-            y_candidatos_max = [df_zoom["High"].max()]
-            if tem_plano:
-                y_candidatos_min.extend([entrada, stop_loss, stop_gain])
-                y_candidatos_max.extend([entrada, stop_loss, stop_gain])
-            margem_y = (max(y_candidatos_max) - min(y_candidatos_min)) * 0.08
-            y_min_zoom = min(y_candidatos_min) - margem_y
-            y_max_zoom = max(y_candidatos_max) + margem_y
+            idx_ini = max(0, len(x_labels) - velas_zoom)
+            idx_fim = len(x_labels) - 1
 
             fig.update_layout(
                 height=620,
@@ -1117,14 +1114,14 @@ if ativo:
                 plot_bgcolor="#0d111a",
                 font=dict(color="#d1d4dc", family="JetBrains Mono"),
                 xaxis_rangeslider_visible=False,
-                dragmode="pan",
+                dragmode="zoom",
                 uirevision=f"{ativo}_{intervalo}",
                 margin=dict(l=5, r=5, t=22, b=8),
                 legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, font=dict(size=10)),
-                xaxis=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1a202c", fixedrange=False),
-                xaxis2=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1a202c", fixedrange=False),
-                xaxis3=dict(range=[data_zoom_ini, data_zoom_fim], gridcolor="#1a202c", fixedrange=False),
-                yaxis=dict(range=[y_min_zoom, y_max_zoom], gridcolor="#1a202c", side="right", fixedrange=False),
+                xaxis=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
+                xaxis2=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
+                xaxis3=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
+                yaxis=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False),
                 yaxis2=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False),
                 yaxis3=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False)
             )
@@ -1134,8 +1131,8 @@ if ativo:
                 use_container_width=True,
                 config={
                     "scrollZoom": True,
-                    "displayModeBar": "hover",
-                    "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"]
+                    "displayModeBar": True,
+                    "modeBarButtonsToRemove": ["select2d", "lasso2d"]
                 }
             )
 
