@@ -3,8 +3,8 @@ import streamlit.components.v1 as components
 import yfinance as yf
 import pandas as pd
 import numpy as np
+import json
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 
 st.set_page_config(page_title="Terminal SMC Pro | Cockpit Institucional", layout="wide", initial_sidebar_state="collapsed")
 
@@ -109,6 +109,9 @@ def carregar_dados(ticker, per, interv):
     if hasattr(df.columns, "levels"):
         df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
+    # Remove linhas duplicadas ou inválidas de OHLC
+    df = df[~df.index.duplicated(keep="last")]
+    df = df[(df["High"] >= df["Low"]) & (df["Open"] > 0) & (df["Close"] > 0)]
     return df
 
 def calcular_indicadores(df, p_hilo):
@@ -125,7 +128,7 @@ def calcular_indicadores(df, p_hilo):
     plus_di = 100 * pd.Series(plus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / df["ATR"]
     minus_di = 100 * pd.Series(minus_dm, index=df.index).ewm(alpha=1/14, adjust=False).mean() / df["ATR"]
     dx = (abs(plus_di - minus_di) / (plus_di + minus_di).replace(0, np.nan)) * 100
-    df["ADX"] = dx.ewm(alpha=1/14, adjust=False).mean()
+    df["ADX"] = dx.ewm(alpha=1/14, adjust=False).mean().fillna(0)
 
     df["EMA9"] = df["Close"].ewm(span=9, adjust=False).mean()
     df["EMA21"] = df["Close"].ewm(span=21, adjust=False).mean()
@@ -151,9 +154,6 @@ def calcular_indicadores(df, p_hilo):
     tp = (df["High"] + df["Low"] + df["Close"]) / 3.0
     vol = df["Volume"].replace(0, 1)
     df["VWAP"] = (tp * vol).rolling(48, min_periods=1).sum() / vol.rolling(48, min_periods=1).sum()
-    std_vwap = (tp - df["VWAP"]).rolling(48, min_periods=1).std().fillna(0)
-    df["VWAP_UP"] = df["VWAP"] + std_vwap * 1.5
-    df["VWAP_DN"] = df["VWAP"] - std_vwap * 1.5
     return df
 
 def calcular_poc(df_janela, bins=24):
@@ -297,14 +297,14 @@ swing_len = st.sidebar.slider("Sensibilidade SMC (Topos/Fundos)", 4, 15, 7)
 adx_min = st.sidebar.slider("ADX Mínimo (Força)", 15, 40, 20)
 mult_atr = st.sidebar.number_input("Multiplicador Stop Loss (ATR)", value=1.5, step=0.5)
 rr_alvo = st.sidebar.number_input("Alvo Stop Gain (Risco x Retorno)", value=2.5, step=0.5)
-velas_zoom = st.sidebar.slider("Velas Visíveis no Zoom", 30, 200, 80)
+velas_zoom = st.sidebar.slider("Velas Visíveis Iniciais", 30, 250, 90)
 
 st.sidebar.subheader("🔬 Camadas Institucionais")
 mostrar_emas = st.sidebar.checkbox("Malha EMA 9 & EMA 21", value=True)
-mostrar_vwap = st.sidebar.checkbox("VWAP + Bandas de Desvio", value=True)
-mostrar_poc = st.sidebar.checkbox("Volume Profile POC (Ponto de Controle)", value=True)
-mostrar_fvg = st.sidebar.checkbox("Fair Value Gaps (FVG)", value=True)
-mostrar_liq = st.sidebar.checkbox("Liquidez BSL / SSL (Topos e Fundos)", value=True)
+mostrar_vwap = st.sidebar.checkbox("VWAP Institucional", value=True)
+mostrar_poc = st.sidebar.checkbox("Volume Profile POC", value=True)
+mostrar_ob_fvg = st.sidebar.checkbox("Order Blocks & FVG Ativos", value=True)
+mostrar_liq = st.sidebar.checkbox("Liquidez BSL / SSL", value=True)
 
 # ==============================================================================
 # CABEÇALHO DO TERMINAL + RADAR MULTI-ATIVOS
@@ -312,7 +312,7 @@ mostrar_liq = st.sidebar.checkbox("Liquidez BSL / SSL (Topos e Fundos)", value=T
 st.markdown(
     f'<div class="header-cockpit">'
     f'<div><span style="font-size: 18px; font-weight: 800; color: #ffffff;">⚡ TERMINAL SMC & FLUXO QUANTITATIVO</span>'
-    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">Smart Money • HiLo {hilo_len} • VWAP • POC • EMA 9/21</span></div>'
+    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">TradingView Engine™ • HiLo {hilo_len} • VWAP • POC • EMA 9/21</span></div>'
     f'<div class="badge-live">● LIVE FEED • {ativo.upper()} ({intervalo})</div>'
     f'</div>',
     unsafe_allow_html=True
@@ -850,7 +850,7 @@ with st.expander("🕒 Relógio Mundial 24h, Sessões Institucionais & Guia Oper
     components.html(relogio_html, height=445)
 
 # ==============================================================================
-# CORPO PRINCIPAL EM COCKPIT ASSIMÉTRICO: GRÁFICO AVANÇADO (72%) | EXECUÇÃO (28%)
+# CORPO PRINCIPAL EM COCKPIT ASSIMÉTRICO: GRÁFICO TRADINGVIEW (72%) | EXECUÇÃO (28%)
 # ==============================================================================
 if ativo:
     df = carregar_dados(ativo, periodo, intervalo)
@@ -970,171 +970,372 @@ if ativo:
                 st.markdown('<div class="banner-neutro"><div style="font-size: 16px; font-weight: 700;">⚪ AGUARDANDO PRIMEIRO GATILHO</div></div>', unsafe_allow_html=True)
 
             # ==================================================================
-            # GRÁFICO CONTÍNUO SEM BURACOS DE FIM DE SEMANA (EIXO CATEGÓRICO)
+            # PREPARAÇÃO DOS DADOS PARA O MOTOR TRADINGVIEW LIGHTWEIGHT CHARTS™
             # ==================================================================
-            fig = make_subplots(
-                rows=3, cols=1, shared_xaxes=True, vertical_spacing=0.025,
-                row_heights=[0.68, 0.14, 0.18]
-            )
-
             inicio_plot = max(hilo_len, 15)
             df_plot = df.iloc[inicio_plot:].copy()
-            x_labels = df_plot.index.strftime("%d/%m %H:%M")
-            mapa_x = dict(zip(df_plot.index, x_labels))
-            x_fim_label = x_labels[-1]
 
-            fig.add_trace(go.Candlestick(
-                x=x_labels, open=df_plot["Open"], high=df_plot["High"],
-                low=df_plot["Low"], close=df_plot["Close"], name="Preço",
-                increasing_line_color="#00e676", decreasing_line_color="#ff5252",
-                increasing_fillcolor="#00e676", decreasing_fillcolor="#ff5252"
-            ), row=1, col=1)
+            # Timestamps UNIX ordenados estritamente (garante 0 buracos e 0 sobreposição de candles)
+            ts_list = [int(t.timestamp()) for t in df_plot.index]
+            # Garante monotonicidade estrita caso haja timezone ambíguo
+            for i in range(1, len(ts_list)):
+                if ts_list[i] <= ts_list[i - 1]:
+                    ts_list[i] = ts_list[i - 1] + 60
 
-            fig.add_trace(go.Scatter(
-                x=x_labels, y=df_plot["HILO_ALTA"], mode="lines", name=f"HiLo Alta ({hilo_len})",
-                line=dict(color="#00e676", width=2.2), connectgaps=False
-            ), row=1, col=1)
-            fig.add_trace(go.Scatter(
-                x=x_labels, y=df_plot["HILO_BAIXA"], mode="lines", name=f"HiLo Baixa ({hilo_len})",
-                line=dict(color="#ff5252", width=2.2), connectgaps=False
-            ), row=1, col=1)
+            candles_json = []
+            hilo_alta_json = []
+            hilo_baixa_json = []
+            ema9_json = []
+            ema21_json = []
+            vwap_json = []
+            vol_json = []
+            adx_json = []
+            markers_json = []
 
-            if mostrar_emas:
-                fig.add_trace(go.Scatter(
-                    x=x_labels, y=df_plot["EMA9"], mode="lines", name="EMA 9",
-                    line=dict(color="#facc15", width=1.2)
-                ), row=1, col=1)
-                fig.add_trace(go.Scatter(
-                    x=x_labels, y=df_plot["EMA21"], mode="lines", name="EMA 21",
-                    line=dict(color="#a855f7", width=1.3)
-                ), row=1, col=1)
+            for i in range(len(df_plot)):
+                t_unix = ts_list[i]
+                row = df_plot.iloc[i]
+                o_v, h_v, l_v, c_v = float(row["Open"]), float(row["High"]), float(row["Low"]), float(row["Close"])
 
-            if mostrar_vwap:
-                fig.add_trace(go.Scatter(
-                    x=x_labels, y=df_plot["VWAP"], mode="lines", name="VWAP",
-                    line=dict(color="#38bdf8", width=1.7)
-                ), row=1, col=1)
-                fig.add_trace(go.Scatter(
-                    x=x_labels, y=df_plot["VWAP_UP"], mode="lines", name="VWAP +1.5σ",
-                    line=dict(color="rgba(56, 189, 248, 0.35)", width=1, dash="dot"), showlegend=False
-                ), row=1, col=1)
-                fig.add_trace(go.Scatter(
-                    x=x_labels, y=df_plot["VWAP_DN"], mode="lines", name="VWAP -1.5σ",
-                    line=dict(color="rgba(56, 189, 248, 0.35)", width=1, dash="dot"),
-                    fill="tonexty", fillcolor="rgba(56, 189, 248, 0.04)", showlegend=False
-                ), row=1, col=1)
+                candles_json.append({"time": t_unix, "open": o_v, "high": h_v, "low": l_v, "close": c_v})
 
-            if mostrar_poc and poc_valor:
-                fig.add_hline(
-                    y=poc_valor, line_color="#fb923c", line_dash="dashdot", line_width=1.4,
-                    annotation_text=f"POC VOL: {poc_valor:.{decimais}f}", annotation_position="top right",
-                    annotation_font=dict(color="#fb923c", size=10), row=1, col=1
-                )
+                if not np.isnan(row["HILO_ALTA"]):
+                    hilo_alta_json.append({"time": t_unix, "value": float(row["HILO_ALTA"])})
+                else:
+                    hilo_alta_json.append({"time": t_unix})
 
-            if mostrar_liq and topos_recentes and fundos_recentes:
-                bsl = max(topos_recentes)
-                ssl = min(fundos_recentes)
-                fig.add_hline(
-                    y=bsl, line_color="rgba(248, 113, 113, 0.55)", line_dash="dot", line_width=1.2,
-                    annotation_text=f"BSL (Liquidez Topo): {bsl:.{decimais}f}", annotation_position="top left",
-                    annotation_font=dict(color="#f87171", size=9.5), row=1, col=1
-                )
-                fig.add_hline(
-                    y=ssl, line_color="rgba(74, 222, 128, 0.55)", line_dash="dot", line_width=1.2,
-                    annotation_text=f"SSL (Liquidez Fundo): {ssl:.{decimais}f}", annotation_position="bottom left",
-                    annotation_font=dict(color="#4ade80", size=9.5), row=1, col=1
-                )
+                if not np.isnan(row["HILO_BAIXA"]):
+                    hilo_baixa_json.append({"time": t_unix, "value": float(row["HILO_BAIXA"])})
+                else:
+                    hilo_baixa_json.append({"time": t_unix})
 
-            gat_plot = gatilhos_unicos[gatilhos_unicos.index >= df_plot.index[0]]
-            compras_p = gat_plot[gat_plot["Sinal"] == "COMPRA"]
-            vendas_p = gat_plot[gat_plot["Sinal"] == "VENDA"]
-            if not compras_p.empty:
-                fig.add_trace(go.Scatter(
-                    x=compras_p.index.strftime("%d/%m %H:%M"), y=compras_p["Low"] - compras_p["ATR"] * 0.45,
-                    mode="markers", name="Sinal Compra",
-                    marker=dict(symbol="triangle-up", size=11, color="#00e676", line=dict(width=1, color="#052e16"))
-                ), row=1, col=1)
-            if not vendas_p.empty:
-                fig.add_trace(go.Scatter(
-                    x=vendas_p.index.strftime("%d/%m %H:%M"), y=vendas_p["High"] + vendas_p["ATR"] * 0.45,
-                    mode="markers", name="Sinal Venda",
-                    marker=dict(symbol="triangle-down", size=11, color="#ff5252", line=dict(width=1, color="#450a0a"))
-                ), row=1, col=1)
+                if mostrar_emas:
+                    ema9_json.append({"time": t_unix, "value": float(row["EMA9"])})
+                    ema21_json.append({"time": t_unix, "value": float(row["EMA21"])})
 
-            for ob in obs[-4:]:
-                if ob["data"] in mapa_x:
-                    cor_ob = "rgba(0, 230, 118, 0.14)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.14)"
-                    borda_ob = "rgba(0, 230, 118, 0.4)" if ob["tipo"] == 1 else "rgba(255, 82, 82, 0.4)"
-                    fig.add_shape(
-                        type="rect", x0=mapa_x[ob["data"]], x1=x_fim_label, y0=ob["bottom"], y1=ob["top"],
-                        fillcolor=cor_ob, line=dict(color=borda_ob, width=1), row=1, col=1
-                    )
+                if mostrar_vwap:
+                    vwap_json.append({"time": t_unix, "value": float(row["VWAP"])})
 
-            if mostrar_fvg:
-                for fvg in fvgs:
-                    if fvg["data"] in mapa_x:
-                        cor_fvg = "rgba(251, 191, 36, 0.13)" if fvg["tipo"] == 1 else "rgba(192, 132, 252, 0.13)"
-                        fig.add_shape(
-                            type="rect", x0=mapa_x[fvg["data"]], x1=x_fim_label, y0=fvg["bottom"], y1=fvg["top"],
-                            fillcolor=cor_fvg, line=dict(width=0), row=1, col=1
-                        )
+                vol_cor = "rgba(0, 230, 118, 0.38)" if c_v >= o_v else "rgba(255, 82, 82, 0.38)"
+                vol_json.append({"time": t_unix, "value": float(row["Volume"]), "color": vol_cor})
+                adx_json.append({"time": t_unix, "value": float(row["ADX"])})
 
+                if row["Mudanca_Sinal"] and row["Sinal"] == "COMPRA":
+                    markers_json.append({
+                        "time": t_unix, "position": "belowBar", "color": "#00e676",
+                        "shape": "arrowUp", "text": "COMPRA"
+                    })
+                elif row["Mudanca_Sinal"] and row["Sinal"] == "VENDA":
+                    markers_json.append({
+                        "time": t_unix, "position": "aboveBar", "color": "#ff5252",
+                        "shape": "arrowDown", "text": "VENDA"
+                    })
+
+            # Linhas de Preço Institucionais (Entrada, Stop, Alvo, POC, BSL/SSL, OB/FVG)
+            price_lines = []
             if tem_plano:
-                pos_entrada = "bottom left" if direcao == "VENDA" else "top left"
-                pos_stop = "top left" if direcao == "VENDA" else "bottom left"
-                niveis = [
-                    (entrada, "#00e5ff", "solid", f"ENTRADA: {entrada:.{decimais}f}", pos_entrada),
-                    (stop_loss, "#ff5252", "dash", f"STOP LOSS: {stop_loss:.{decimais}f}", pos_stop),
-                    (stop_gain, "#00e676", "dash", f"ALVO {rr_alvo}X: {stop_gain:.{decimais}f}", "top left")
-                ]
-                for valor, cor, estilo, texto, pos in niveis:
-                    fig.add_hline(
-                        y=valor, line_color=cor, line_dash=estilo, line_width=1.5,
-                        annotation_text=texto, annotation_position=pos,
-                        annotation_font=dict(color=cor, size=10.5), row=1, col=1
-                    )
+                price_lines.extend([
+                    {"price": float(entrada), "color": "#00e5ff", "lineWidth": 2, "lineStyle": 0, "title": f"ENTRADA {entrada:.{decimais}f}"},
+                    {"price": float(stop_loss), "color": "#ff5252", "lineWidth": 2, "lineStyle": 2, "title": f"STOP {stop_loss:.{decimais}f}"},
+                    {"price": float(stop_gain), "color": "#00e676", "lineWidth": 2, "lineStyle": 2, "title": f"ALVO {rr_alvo}x {stop_gain:.{decimais}f}"}
+                ])
+            if mostrar_poc and poc_valor:
+                price_lines.append({"price": float(poc_valor), "color": "#fb923c", "lineWidth": 1, "lineStyle": 3, "title": f"POC {poc_valor:.{decimais}f}"})
+            if mostrar_liq and topos_recentes and fundos_recentes:
+                bsl = float(max(topos_recentes))
+                ssl = float(min(fundos_recentes))
+                price_lines.append({"price": bsl, "color": "rgba(248,113,113,0.7)", "lineWidth": 1, "lineStyle": 1, "title": f"BSL {bsl:.{decimais}f}"})
+                price_lines.append({"price": ssl, "color": "rgba(74,222,128,0.7)", "lineWidth": 1, "lineStyle": 1, "title": f"SSL {ssl:.{decimais}f}"})
+            if mostrar_ob_fvg and obs:
+                ult_ob = obs[-1]
+                cor_ob_ln = "#00e676" if ult_ob["tipo"] == 1 else "#ff5252"
+                lbl_ob = "OB DEMANDA" if ult_ob["tipo"] == 1 else "OB OFERTA"
+                price_lines.append({"price": float(ult_ob["top"]), "color": cor_ob_ln, "lineWidth": 1, "lineStyle": 1, "title": f"{lbl_ob} SUP"})
+                price_lines.append({"price": float(ult_ob["bottom"]), "color": cor_ob_ln, "lineWidth": 1, "lineStyle": 1, "title": f"{lbl_ob} INF"})
 
-            cores_vol = np.where(df_plot["Close"] >= df_plot["Open"], "rgba(0, 230, 118, 0.55)", "rgba(255, 82, 82, 0.55)")
-            fig.add_trace(go.Bar(
-                x=x_labels, y=df_plot["Volume"], name="Volume",
-                marker_color=cores_vol, showlegend=False
-            ), row=2, col=1)
+            min_move = 0.00001 if decimais == 5 else 0.01
 
-            fig.add_trace(go.Scatter(
-                x=x_labels, y=df_plot["ADX"], mode="lines", name="ADX (14)", line=dict(color="#ffd600", width=1.6)
-            ), row=3, col=1)
-            fig.add_hline(y=adx_min, line_dash="dash", line_color="#787b86", row=3, col=1)
+            tv_chart_html = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+            <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+            <style>
+                * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+                body {{
+                    background: #0b0f17; color: #e5e7eb;
+                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                    overflow: hidden; user-select: none;
+                }}
+                .toolbar {{
+                    display: flex; justify-content: space-between; align-items: center;
+                    background: #111723; border-bottom: 1px solid #1f2937;
+                    padding: 6px 12px; height: 38px;
+                }}
+                .legend-group {{
+                    display: flex; gap: 12px; font-size: 11px; font-weight: 700; align-items: center; flex-wrap: wrap;
+                }}
+                .ctrl-group {{ display: flex; gap: 6px; align-items: center; }}
+                .tv-btn {{
+                    background: #182234; border: 1px solid #2d3b55; color: #f3f4f6;
+                    padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
+                    cursor: pointer; transition: 0.15s;
+                }}
+                .tv-btn:hover {{ background: #2563eb; border-color: #3b82f6; color: #ffffff; }}
+                .ohlc-hud {{
+                    position: absolute; top: 44px; left: 12px; z-index: 20;
+                    background: rgba(11, 15, 23, 0.78); padding: 4px 10px; border-radius: 6px;
+                    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                    font-size: 11.5px; pointer-events: none; border: 1px solid rgba(55, 65, 81, 0.5);
+                }}
+                #chartMain {{ width: 100%; height: 470px; outline: none; }}
+                #chartAdx {{ width: 100%; height: 112px; border-top: 1px solid #1f2937; }}
+            </style>
+            </head>
+            <body>
+                <div class="toolbar">
+                    <div class="legend-group">
+                        <span style="color:#00e676;">● HiLo Alta ({hilo_len})</span>
+                        <span style="color:#ff5252;">● HiLo Baixa ({hilo_len})</span>
+                        <span style="color:#facc15;">— EMA 9</span>
+                        <span style="color:#a855f7;">— EMA 21</span>
+                        <span style="color:#38bdf8;">— VWAP</span>
+                        <span style="color:#fb923c;">┄ POC</span>
+                    </div>
+                    <div class="ctrl-group">
+                        <button class="tv-btn" onclick="zoomIn()" title="Aumentar Zoom (+)">➕ Zoom</button>
+                        <button class="tv-btn" onclick="zoomOut()" title="Diminuir Zoom (-)">➖ Zoom</button>
+                        <button class="tv-btn" onclick="panLeft()" title="Mover Esquerda (Seta ←)">◀</button>
+                        <button class="tv-btn" onclick="panRight()" title="Mover Direita (Seta →)">▶</button>
+                        <button class="tv-btn" onclick="resetChart()" title="Ajustar Escala Original">⟲ Reset</button>
+                        <button class="tv-btn" onclick="toggleFS()" title="Tela Cheia">⛶ Tela Cheia</button>
+                    </div>
+                </div>
 
-            idx_ini = max(0, len(x_labels) - velas_zoom)
-            idx_fim = len(x_labels) - 1
+                <div class="ohlc-hud" id="ohlcHud">Passe o mouse ou use as setas ◀ ▶ ▲ ▼ para navegar e dar zoom</div>
+                <div id="chartMain" tabindex="0"></div>
+                <div id="chartAdx"></div>
 
-            fig.update_layout(
-                height=620,
-                paper_bgcolor="rgba(14, 17, 23, 0.95)",
-                plot_bgcolor="#0d111a",
-                font=dict(color="#d1d4dc", family="JetBrains Mono"),
-                xaxis_rangeslider_visible=False,
-                dragmode="zoom",
-                uirevision=f"{ativo}_{intervalo}",
-                margin=dict(l=5, r=5, t=22, b=8),
-                legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0, font=dict(size=10)),
-                xaxis=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
-                xaxis2=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
-                xaxis3=dict(type="category", range=[idx_ini, idx_fim + 2], nticks=10, gridcolor="#1a202c", fixedrange=False),
-                yaxis=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False),
-                yaxis2=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False),
-                yaxis3=dict(autorange=True, gridcolor="#1a202c", side="right", fixedrange=False)
-            )
+                <script>
+                const candlesData = {json.dumps(candles_json)};
+                const hiloAltaData = {json.dumps(hilo_alta_json)};
+                const hiloBaixaData = {json.dumps(hilo_baixa_json)};
+                const ema9Data = {json.dumps(ema9_json)};
+                const ema21Data = {json.dumps(ema21_json)};
+                const vwapData = {json.dumps(vwap_json)};
+                const volData = {json.dumps(vol_json)};
+                const adxData = {json.dumps(adx_json)};
+                const markersData = {json.dumps(markers_json)};
+                const priceLines = {json.dumps(price_lines)};
+                const decimais = {decimais};
+                const minMove = {min_move};
+                const velasIniciais = {velas_zoom};
+                const adxMin = {adx_min};
 
-            st.plotly_chart(
-                fig,
-                use_container_width=True,
-                config={
-                    "scrollZoom": True,
-                    "displayModeBar": True,
-                    "modeBarButtonsToRemove": ["select2d", "lasso2d"]
-                }
-            )
+                const containerMain = document.getElementById('chartMain');
+                const containerAdx = document.getElementById('chartAdx');
+
+                const chart = LightweightCharts.createChart(containerMain, {{
+                    layout: {{
+                        background: {{ type: 'solid', color: '#0b0f17' }},
+                        textColor: '#d1d5db',
+                        fontFamily: 'JetBrains Mono, monospace',
+                        fontSize: 11
+                    }},
+                    grid: {{
+                        vertLines: {{ color: 'rgba(31, 41, 55, 0.55)' }},
+                        horzLines: {{ color: 'rgba(31, 41, 55, 0.55)' }}
+                    }},
+                    crosshair: {{
+                        mode: LightweightCharts.CrosshairMode.Normal,
+                        vertLine: {{ color: '#64748b', width: 1, style: 2 }},
+                        horzLine: {{ color: '#64748b', width: 1, style: 2 }}
+                    }},
+                    rightPriceScale: {{
+                        borderColor: '#1f2937',
+                        autoScale: true,
+                        scaleMargins: {{ top: 0.08, bottom: 0.18 }}
+                    }},
+                    timeScale: {{
+                        borderColor: '#1f2937',
+                        timeVisible: true,
+                        secondsVisible: false,
+                        rightOffset: 6,
+                        barSpacing: 9,
+                        minBarSpacing: 2
+                    }},
+                    handleScroll: {{ mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false }},
+                    handleScale: {{ axisPressedMouseMove: true, mouseWheel: true, pinch: true }}
+                }});
+
+                const candleSeries = chart.addCandlestickSeries({{
+                    upColor: '#00e676',
+                    downColor: '#ff5252',
+                    borderVisible: false,
+                    wickUpColor: '#00e676',
+                    wickDownColor: '#ff5252',
+                    priceFormat: {{ type: 'price', precision: decimais, minMove: minMove }}
+                }});
+                candleSeries.setData(candlesData);
+                candleSeries.setMarkers(markersData);
+
+                priceLines.forEach(pl => {{
+                    candleSeries.createPriceLine({{
+                        price: pl.price,
+                        color: pl.color,
+                        lineWidth: pl.lineWidth,
+                        lineStyle: pl.lineStyle,
+                        axisLabelVisible: true,
+                        title: pl.title
+                    }});
+                }});
+
+                const hiloAltaSeries = chart.addLineSeries({{ color: '#00e676', lineWidth: 2, priceLineVisible: false, lastValueVisible: false }});
+                hiloAltaSeries.setData(hiloAltaData);
+
+                const hiloBaixaSeries = chart.addLineSeries({{ color: '#ff5252', lineWidth: 2, priceLineVisible: false, lastValueVisible: false }});
+                hiloBaixaSeries.setData(hiloBaixaData);
+
+                if (ema9Data.length > 0) {{
+                    const sEma9 = chart.addLineSeries({{ color: '#facc15', lineWidth: 1, priceLineVisible: false, lastValueVisible: false }});
+                    sEma9.setData(ema9Data);
+                    const sEma21 = chart.addLineSeries({{ color: '#a855f7', lineWidth: 1, priceLineVisible: false, lastValueVisible: false }});
+                    sEma21.setData(ema21Data);
+                }}
+
+                if (vwapData.length > 0) {{
+                    const sVwap = chart.addLineSeries({{ color: '#38bdf8', lineWidth: 2, priceLineVisible: false, lastValueVisible: false }});
+                    sVwap.setData(vwapData);
+                }}
+
+                const volSeries = chart.addHistogramSeries({{
+                    priceFormat: {{ type: 'volume' }},
+                    priceScaleId: '',
+                    scaleMargins: {{ top: 0.84, bottom: 0 }}
+                }});
+                volSeries.setData(volData);
+
+                // SUB-PAINEL ADX (14) SINCRONIZADO
+                const adxChart = LightweightCharts.createChart(containerAdx, {{
+                    layout: {{
+                        background: {{ type: 'solid', color: '#090d14' }},
+                        textColor: '#9ca3af',
+                        fontFamily: 'JetBrains Mono, monospace',
+                        fontSize: 10
+                    }},
+                    grid: {{
+                        vertLines: {{ color: 'rgba(31, 41, 55, 0.4)' }},
+                        horzLines: {{ color: 'rgba(31, 41, 55, 0.4)' }}
+                    }},
+                    rightPriceScale: {{ borderColor: '#1f2937', autoScale: true }},
+                    timeScale: {{ borderColor: '#1f2937', timeVisible: true, visible: true, rightOffset: 6 }},
+                    handleScroll: {{ mouseWheel: true, pressedMouseMove: true }},
+                    handleScale: {{ mouseWheel: true }}
+                }});
+
+                const adxSeries = adxChart.addLineSeries({{ color: '#ffd600', lineWidth: 2, title: 'ADX(14)' }});
+                adxSeries.setData(adxData);
+                adxSeries.createPriceLine({{ price: adxMin, color: '#6b7280', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'MIN' }});
+
+                // Sincroniza perfeitamente o Zoom e a Rolagem entre Preço e ADX
+                let syncing = false;
+                chart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
+                    if (syncing || !range) return;
+                    syncing = true;
+                    adxChart.timeScale().setVisibleLogicalRange(range);
+                    syncing = false;
+                }});
+                adxChart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
+                    if (syncing || !range) return;
+                    syncing = true;
+                    chart.timeScale().setVisibleLogicalRange(range);
+                    syncing = false;
+                }});
+
+                // HUD dinâmico ao passar o mouse
+                chart.subscribeCrosshairMove(param => {{
+                    if (!param || !param.time) return;
+                    const bar = param.seriesData.get(candleSeries);
+                    if (bar) {{
+                        const cor = bar.close >= bar.open ? '#00e676' : '#ff5252';
+                        document.getElementById('ohlcHud').innerHTML =
+                            `A: <b>${{bar.open.toFixed(decimais)}}</b> &nbsp; ` +
+                            `M: <b>${{bar.high.toFixed(decimais)}}</b> &nbsp; ` +
+                            `m: <b>${{bar.low.toFixed(decimais)}}</b> &nbsp; ` +
+                            `F: <b style="color:${{cor}}">${{bar.close.toFixed(decimais)}}</b>`;
+                    }}
+                }});
+
+                // Funções de Zoom e Navegação (Botões + Teclado)
+                function zoomIn() {{
+                    const ts = chart.timeScale();
+                    const r = ts.getVisibleLogicalRange();
+                    if (!r) return;
+                    const span = r.to - r.from;
+                    const step = Math.max(2, span * 0.2);
+                    ts.setVisibleLogicalRange({{ from: r.from + step, to: r.to }});
+                }}
+                function zoomOut() {{
+                    const ts = chart.timeScale();
+                    const r = ts.getVisibleLogicalRange();
+                    if (!r) return;
+                    const span = r.to - r.from;
+                    const step = Math.max(2, span * 0.25);
+                    ts.setVisibleLogicalRange({{ from: r.from - step, to: r.to }});
+                }}
+                function panLeft() {{
+                    const ts = chart.timeScale();
+                    const r = ts.getVisibleLogicalRange();
+                    if (!r) return;
+                    const shift = Math.max(2, (r.to - r.from) * 0.15);
+                    ts.setVisibleLogicalRange({{ from: r.from - shift, to: r.to - shift }});
+                }}
+                function panRight() {{
+                    const ts = chart.timeScale();
+                    const r = ts.getVisibleLogicalRange();
+                    if (!r) return;
+                    const shift = Math.max(2, (r.to - r.from) * 0.15);
+                    ts.setVisibleLogicalRange({{ from: r.from + shift, to: r.to + shift }});
+                }}
+                function resetChart() {{
+                    const total = candlesData.length;
+                    chart.priceScale('right').applyOptions({{ autoScale: true }});
+                    chart.timeScale().setVisibleLogicalRange({{ from: Math.max(0, total - velasIniciais), to: total + 5 }});
+                }}
+                function toggleFS() {{
+                    if (!document.fullscreenElement) {{
+                        document.documentElement.requestFullscreen().catch(() => {{}});
+                    }} else {{
+                        document.exitFullscreen().catch(() => {{}});
+                    }}
+                }}
+
+                // Atalhos de Teclado (Setas + e -)
+                document.addEventListener('keydown', (e) => {{
+                    if (e.key === 'ArrowLeft') {{ e.preventDefault(); panLeft(); }}
+                    else if (e.key === 'ArrowRight') {{ e.preventDefault(); panRight(); }}
+                    else if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') {{ e.preventDefault(); zoomIn(); }}
+                    else if (e.key === 'ArrowDown' || e.key === '-') {{ e.preventDefault(); zoomOut(); }}
+                }});
+
+                // Redimensionamento automático ao entrar em Tela Cheia
+                window.addEventListener('resize', () => {{
+                    const w = document.body.clientWidth;
+                    const isFS = !!document.fullscreenElement;
+                    const hMain = isFS ? window.innerHeight - 160 : 470;
+                    const hAdx = isFS ? 120 : 112;
+                    containerMain.style.height = hMain + 'px';
+                    containerAdx.style.height = hAdx + 'px';
+                    chart.resize(w, hMain);
+                    adxChart.resize(w, hAdx);
+                }});
+
+                resetChart();
+                </script>
+            </body>
+            </html>
+            """
+            components.html(tv_chart_html, height=625)
 
         with col_dir:
             cor_score = "#00e676" if score_confluencia >= 75 else ("#fbbf24" if score_confluencia >= 50 else "#ff5252")
