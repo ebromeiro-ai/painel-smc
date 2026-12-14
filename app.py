@@ -4,6 +4,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import json
+from datetime import datetime, timezone, timedelta
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="Terminal SMC Pro | Cockpit Institucional", layout="wide", initial_sidebar_state="collapsed")
@@ -24,7 +25,7 @@ st.markdown("""
 
     .header-cockpit {
         display: flex; justify-content: space-between; align-items: center;
-        background: rgba(17, 24, 39, 0.8); backdrop-filter: blur(10px);
+        background: rgba(17, 24, 39, 0.85); backdrop-filter: blur(10px);
         border: 1px solid rgba(55, 65, 81, 0.65); border-radius: 12px;
         padding: 10px 18px; margin-bottom: 10px;
     }
@@ -47,7 +48,7 @@ st.markdown("""
         box-shadow: 0 0 22px rgba(0, 230, 118, 0.25);
     }
     .banner-neutro {
-        background: rgba(30, 34, 45, 0.85); color: #9ca3af; padding: 12px 18px;
+        background: rgba(30, 34, 45, 0.88); color: #cbd5e1; padding: 12px 18px;
         border-radius: 10px; border-left: 6px solid #6b7280; margin-bottom: 10px;
     }
 
@@ -56,9 +57,13 @@ st.markdown("""
         gap: 8px; margin-bottom: 10px;
     }
     .card-valor {
-        background: rgba(22, 27, 38, 0.82); backdrop-filter: blur(8px);
+        background: rgba(22, 27, 38, 0.85); backdrop-filter: blur(8px);
         border: 1px solid rgba(75, 85, 99, 0.5);
         border-radius: 8px; padding: 8px 10px; text-align: center;
+    }
+    .card-encerrado {
+        opacity: 0.55;
+        border-style: dashed !important;
     }
     .card-titulo { font-size: 10px; color: #9ca3af; margin-bottom: 3px; text-transform: uppercase; font-weight: 700; letter-spacing: 0.4px; }
     .card-numero { font-family: 'JetBrains Mono', monospace; font-size: 15.5px; font-weight: 800; color: #ffffff; }
@@ -73,7 +78,7 @@ st.markdown("""
     }
 
     .cockpit-box {
-        background: rgba(17, 24, 39, 0.82); backdrop-filter: blur(10px);
+        background: rgba(17, 24, 39, 0.85); backdrop-filter: blur(10px);
         border: 1px solid rgba(55, 65, 81, 0.65); border-radius: 12px;
         padding: 12px 14px; margin-bottom: 10px;
     }
@@ -97,11 +102,31 @@ st.markdown("""
         background: rgba(17, 24, 39, 0.88); border: 1px solid rgba(55, 65, 81, 0.65);
         border-radius: 8px; padding: 8px 10px;
     }
+    .pilulas-grid {
+        display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px;
+        margin-top: -4px; margin-bottom: 10px;
+    }
+    .pilula {
+        border-radius: 6px; padding: 5px 4px; text-align: center;
+        font-size: 10px; font-weight: 800; letter-spacing: 0.3px;
+    }
+    .pilula-on {
+        background: rgba(0, 230, 118, 0.14); color: #00e676;
+        border: 1px solid rgba(0, 230, 118, 0.45);
+    }
+    .pilula-off {
+        background: rgba(31, 41, 55, 0.75); color: #6b7280;
+        border: 1px solid rgba(55, 65, 81, 0.6);
+    }
+    .pilula-warn {
+        background: rgba(255, 82, 82, 0.16); color: #ff5252;
+        border: 1px solid rgba(255, 82, 82, 0.5);
+    }
 </style>
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# FUNÇÕES QUANTITATIVAS, SMC, VWAP, POC, EMA, FVG E BACKTEST
+# FUNÇÕES QUANTITATIVAS, SMC, VWAP, POC, EMA, MACRO & BACKTEST
 # ==============================================================================
 @st.cache_data(ttl=60)
 def carregar_dados(ticker, per, interv):
@@ -109,7 +134,6 @@ def carregar_dados(ticker, per, interv):
     if hasattr(df.columns, "levels"):
         df.columns = df.columns.get_level_values(0)
     df.dropna(inplace=True)
-    # Remove linhas duplicadas ou inválidas de OHLC
     df = df[~df.index.duplicated(keep="last")]
     df = df[(df["High"] >= df["Low"]) & (df["Open"] > 0) & (df["Close"] > 0)]
     return df
@@ -120,6 +144,7 @@ def calcular_indicadores(df, p_hilo):
     low_close = (df["Low"] - df["Close"].shift()).abs()
     tr = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
     df["ATR"] = tr.ewm(alpha=1/14, adjust=False).mean()
+    df["ATR_MA20"] = df["ATR"].rolling(20, min_periods=1).mean()
 
     up_move = df["High"].diff()
     down_move = -df["Low"].diff()
@@ -218,6 +243,28 @@ def analisar_multitimeframe(ticker, p_hilo, adx_filtro):
     return res
 
 @st.cache_data(ttl=120)
+def analisar_correlacao_macro(p_hilo):
+    pares = [("DX-Y.NYB", "DXY (Índice Dólar)"), ("USDCHF=X", "USD/CHF (Inverso EUR)")]
+    out = []
+    for tk, nome in pares:
+        d = carregar_dados(tk, "5d", "15m")
+        if not d.empty and len(d) > p_hilo + 5:
+            d = calcular_indicadores(d, p_hilo)
+            est = int(d["HILO_ESTADO"].iloc[-1])
+            preco = float(d["Close"].iloc[-1])
+            var_pct = ((preco - float(d["Close"].iloc[-5])) / float(d["Close"].iloc[-5])) * 100
+            dec = 5 if preco < 10 else 2
+            out.append({
+                "nome": nome, "est": est,
+                "preco": f"{preco:.{dec}f}", "var": f"{var_pct:+.2f}%",
+                "dir": "🟢 ALTA" if est == 1 else "🔴 BAIXA",
+                "cor": "#00e676" if est == 1 else "#ff5252"
+            })
+        else:
+            out.append({"nome": nome, "est": 0, "preco": "-", "var": "0.00%", "dir": "⚪ N/D", "cor": "#9ca3af"})
+    return out
+
+@st.cache_data(ttl=120)
 def varrer_radar_mercado(lista_tickers, p_hilo, adx_filtro):
     cards = []
     for tk in lista_tickers:
@@ -238,6 +285,23 @@ def varrer_radar_mercado(lista_tickers, p_hilo, adx_filtro):
             })
     return cards
 
+def avaliar_janela_brt():
+    tz_brt = timezone(timedelta(hours=-3))
+    agora_brt = datetime.now(tz_brt)
+    dia = agora_brt.weekday()  # 0=Seg ... 5=Sab, 6=Dom
+    total_min = agora_brt.hour * 60 + agora_brt.minute
+
+    fim_de_semana = (dia == 5) or (dia == 4 and total_min >= 19 * 60 + 5) or (dia == 6 and total_min < 19 * 60)
+    if fim_de_semana:
+        return "FDS", "⚪ FIM DE SEMANA (FOREX FECHADO)", 5
+    if 9 * 60 + 30 <= total_min <= 13 * 60:
+        return "GOLDEN", "🟡 GOLDEN HOURS (LONDRES + NY)", 15
+    if 4 * 60 <= total_min <= 6 * 60 + 30:
+        return "EUROPA", "🟢 ABERTURA EUROPA (FRANKFURT/LON)", 15
+    if 17 * 60 + 55 <= total_min <= 19 * 60 + 5:
+        return "MORTA", "🔴 ZONA MORTA / ROLLOVER", 0
+    return "ACUM", "⚪ ACUMULAÇÃO / LIQUIDEZ MODERADA", 8
+
 def simular_backtest(df, gatilhos, mult_sl, mult_tp):
     wins, losses = 0, 0
     for idx_time, row in gatilhos.iterrows():
@@ -250,7 +314,7 @@ def simular_backtest(df, gatilhos, mult_sl, mult_tp):
         r = row["ATR"] * mult_sl
         if r <= 0:
             continue
-        futuro = df.iloc[pos_idx + 1 : pos_idx + 50]
+        futuro = df.iloc[pos_idx + 1 : pos_idx + 80]
         if row["Sinal"] == "COMPRA":
             sl, tp = ent - r, ent + (r * mult_tp)
             for _, f_row in futuro.iterrows():
@@ -265,10 +329,13 @@ def simular_backtest(df, gatilhos, mult_sl, mult_tp):
                     losses += 1; break
                 if f_row["Low"] <= tp:
                     wins += 1; break
-    total = wins + losses
-    win_rate = (wins / total * 100) if total > 0 else 0.0
-    saldo_r = (wins * mult_tp) - losses
-    return total, wins, losses, win_rate, saldo_r
+    total_concluidas = wins + losses
+    win_rate = (wins / total_concluidas * 100) if total_concluidas > 0 else 0.0
+    ganho_bruto = wins * mult_tp
+    perda_bruta = losses * 1.0
+    profit_factor = (ganho_bruto / perda_bruta) if perda_bruta > 0 else ganho_bruto
+    saldo_r = ganho_bruto - perda_bruta
+    return total_concluidas, wins, losses, win_rate, profit_factor, saldo_r
 
 # ==============================================================================
 # BARRA LATERAL (CONFIGURAÇÕES E CAMADAS DE TECNOLOGIA DO GRÁFICO)
@@ -303,8 +370,8 @@ st.sidebar.subheader("🔬 Camadas Institucionais")
 mostrar_emas = st.sidebar.checkbox("Malha EMA 9 & EMA 21", value=True)
 mostrar_vwap = st.sidebar.checkbox("VWAP Institucional", value=True)
 mostrar_poc = st.sidebar.checkbox("Volume Profile POC", value=True)
-mostrar_ob_fvg = st.sidebar.checkbox("Order Blocks & FVG Ativos", value=True)
-mostrar_liq = st.sidebar.checkbox("Liquidez BSL / SSL", value=True)
+mostrar_ob = st.sidebar.checkbox("Order Block Institucional", value=True)
+mostrar_liq = st.sidebar.checkbox("Linhas BSL / SSL (Escala Direita)", value=False)
 
 # ==============================================================================
 # CABEÇALHO DO TERMINAL + RADAR MULTI-ATIVOS
@@ -312,7 +379,7 @@ mostrar_liq = st.sidebar.checkbox("Liquidez BSL / SSL", value=True)
 st.markdown(
     f'<div class="header-cockpit">'
     f'<div><span style="font-size: 18px; font-weight: 800; color: #ffffff;">⚡ TERMINAL SMC & FLUXO QUANTITATIVO</span>'
-    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">TradingView Engine™ • HiLo {hilo_len} • VWAP • POC • EMA 9/21</span></div>'
+    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">TradingView Engine™ • HiLo {hilo_len} • VWAP • POC • Macro DXY/CHF</span></div>'
     f'<div class="badge-live">● LIVE FEED • {ativo.upper()} ({intervalo})</div>'
     f'</div>',
     unsafe_allow_html=True
@@ -872,19 +939,44 @@ if ativo:
 
         decimais = 5 if df["Close"].iloc[-1] < 10 else 2
         mtf_dados = analisar_multitimeframe(ativo, hilo_len, adx_min)
+        macro_dados = analisar_correlacao_macro(hilo_len)
 
         hilo_atual = int(df["HILO_ESTADO"].iloc[-1])
         adx_agora = float(df["ADX"].iloc[-1])
+        atr_agora = float(df["ATR"].iloc[-1])
+        atr_ma = float(df["ATR_MA20"].iloc[-1])
         preco_agora = float(df["Close"].iloc[-1])
         vwap_agora = float(df["VWAP"].iloc[-1])
 
-        score_confluencia = 25
-        if adx_agora >= adx_min:
-            score_confluencia += 25
-        alinhados_sup = sum(1 for item in mtf_dados if item["tf"] in ["15m", "1h"] and item["est"] == hilo_atual)
-        score_confluencia += alinhados_sup * 15
-        if (hilo_atual == 1 and preco_agora >= vwap_agora) or (hilo_atual == -1 and preco_agora <= vwap_agora):
-            score_confluencia += 20
+        # ======================================================================
+        # CÁLCULO DO TERMÔMETRO INSTITUCIONAL DE 5 PILARES AUDITÁVEIS (0 A 100%)
+        # ======================================================================
+        alinhados_sup = sum(1 for item in mtf_dados if item["tf"] in ["5m", "15m", "1h"] and item["est"] == hilo_atual)
+        pilar_mtf = alinhados_sup >= 2               # 30 pts
+        pilar_adx = adx_agora >= adx_min             # 20 pts
+        pilar_vwap = (hilo_atual == 1 and preco_agora >= vwap_agora) or (hilo_atual == -1 and preco_agora <= vwap_agora)  # 20 pts
+        pilar_atr = atr_agora >= (atr_ma * 0.92)     # 15 pts (regime de expansão vs. mercado morto)
+        cod_brt, desc_brt, pts_brt = avaliar_janela_brt()
+        pilar_brt = pts_brt >= 15
+
+        score_confluencia = (
+            (30 if pilar_mtf else (15 if alinhados_sup == 1 else 0)) +
+            (20 if pilar_adx else 0) +
+            (20 if pilar_vwap else 0) +
+            (15 if pilar_atr else 0) +
+            pts_brt
+        )
+
+        # Penalidade se o último gatilho já encerrou (HiLo virou contra)
+        tem_plano = not gatilhos_unicos.empty
+        hilo_favor = False
+        if tem_plano:
+            direcao_ult = gatilhos_unicos.iloc[-1]["Sinal"]
+            hilo_favor = (direcao_ult == "COMPRA" and hilo_atual == 1) or (direcao_ult == "VENDA" and hilo_atual == -1)
+            if not hilo_favor:
+                score_confluencia = min(score_confluencia, 45)
+
+        score_confluencia = max(0, min(100, int(score_confluencia)))
 
         col_esq, col_dir = st.columns([2.6, 1.0], gap="medium")
 
@@ -910,14 +1002,12 @@ if ativo:
             fundo_ref = fundos_recentes[-1] if fundos_recentes else df_recente["Low"].min()
             amplitude_fib = abs(topo_ref - fundo_ref)
 
-            tem_plano = not gatilhos_unicos.empty
             if tem_plano:
                 gatilho_exato = gatilhos_unicos.iloc[-1]
                 data_sinal = gatilhos_unicos.index[-1]
                 direcao = gatilho_exato["Sinal"]
                 entrada = gatilho_exato["Close"]
                 risco = gatilho_exato["ATR"] * mult_atr
-                hilo_favor = (direcao == "COMPRA" and hilo_atual == 1) or (direcao == "VENDA" and hilo_atual == -1)
 
                 if direcao == "COMPRA":
                     stop_loss = entrada - risco
@@ -927,7 +1017,7 @@ if ativo:
                     saida_tecnica = f"Perda do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
                     classe_banner = "banner-compra" if hilo_favor else "banner-neutro"
                     status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"EM ANDAMENTO (ADX {adx_agora:.1f})"
-                    icone_dir = f"🟢 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
+                    icone_dir = f"🟢 {direcao} ATIVA — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU) • AGUARDANDO NOVO GATILHO"
                 else:
                     stop_loss = entrada + risco
                     alvo_parcial = entrada - (risco * 1.5)
@@ -936,14 +1026,14 @@ if ativo:
                     saida_tecnica = f"Superação do HiLo ({df['HILO'].iloc[-1]:.{decimais}f})"
                     classe_banner = "banner-venda" if hilo_favor else "banner-neutro"
                     status_forca = "FORÇA CONFIRMADA" if adx_agora >= adx_min else f"EM ANDAMENTO (ADX {adx_agora:.1f})"
-                    icone_dir = f"🔴 {direcao} — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU)"
+                    icone_dir = f"🔴 {direcao} ATIVA — {status_forca}" if hilo_favor else "⚪ POSIÇÃO ENCERRADA (HILO VIROU) • AGUARDANDO NOVO GATILHO"
 
                 poc_str = f"{poc_valor:.{decimais}f}" if poc_valor else "-"
                 st.markdown(
                     f'<div class="{classe_banner}">'
-                    f'<div style="font-size: 17.5px; font-weight: 800; letter-spacing: 0.4px;">{icone_dir}</div>'
+                    f'<div style="font-size: 17px; font-weight: 800; letter-spacing: 0.4px;">{icone_dir}</div>'
                     f'<div style="font-size: 12px; opacity: 0.95; margin-top: 3px;">'
-                    f'Gatilho: <b class="mono">{data_sinal.strftime("%d/%m %H:%M")}</b> &nbsp;|&nbsp; '
+                    f'Último Gatilho: <b class="mono">{data_sinal.strftime("%d/%m %H:%M")}</b> &nbsp;|&nbsp; '
                     f'Trailing Stop: <b class="mono">{saida_tecnica}</b> &nbsp;|&nbsp; '
                     f'VWAP: <b class="mono">{vwap_agora:.{decimais}f}</b> &nbsp;|&nbsp; '
                     f'POC Vol: <b class="mono">{poc_str}</b>'
@@ -951,14 +1041,17 @@ if ativo:
                     unsafe_allow_html=True
                 )
 
+                classe_card_status = "" if hilo_favor else "card-encerrado"
+                prefixo_lbl = "" if hilo_favor else "Hist. "
+
                 st.markdown(
                     f'<div class="grid-plano">'
                     f'<div class="card-valor"><div class="card-titulo">Atual</div><div class="card-numero">{preco_agora:.{decimais}f}</div></div>'
-                    f'<div class="card-valor" style="border-color: #00bcd4;"><div class="card-titulo" style="color: #00e5ff;">Entrada</div><div class="card-numero" style="color: #00e5ff;">{entrada:.{decimais}f}</div></div>'
-                    f'<div class="card-valor" style="border-color: #ff5252;"><div class="card-titulo" style="color: #ff5252;">Stop Loss</div><div class="card-numero" style="color: #ff5252;">{stop_loss:.{decimais}f}</div></div>'
-                    f'<div class="card-valor" style="border-color: #fbbf24;"><div class="card-titulo" style="color: #fbbf24;">Parcial 1.5x</div><div class="card-numero" style="color: #fbbf24;">{alvo_parcial:.{decimais}f}</div></div>'
-                    f'<div class="card-valor" style="border-color: #00e676;"><div class="card-titulo" style="color: #00e676;">Alvo {rr_alvo}x</div><div class="card-numero" style="color: #00e676;">{stop_gain:.{decimais}f}</div></div>'
-                    f'<div class="card-valor" style="border-color: #e040fb;"><div class="card-titulo" style="color: #ea80fc;">Fib 161.8%</div><div class="card-numero" style="color: #ea80fc;">{expansao_1618:.{decimais}f}</div></div>'
+                    f'<div class="card-valor {classe_card_status}" style="border-color: #00bcd4;"><div class="card-titulo" style="color: #00e5ff;">{prefixo_lbl}Entrada</div><div class="card-numero" style="color: #00e5ff;">{entrada:.{decimais}f}</div></div>'
+                    f'<div class="card-valor {classe_card_status}" style="border-color: #ff5252;"><div class="card-titulo" style="color: #ff5252;">{prefixo_lbl}Stop Loss</div><div class="card-numero" style="color: #ff5252;">{stop_loss:.{decimais}f}</div></div>'
+                    f'<div class="card-valor {classe_card_status}" style="border-color: #fbbf24;"><div class="card-titulo" style="color: #fbbf24;">{prefixo_lbl}Parcial 1.5x</div><div class="card-numero" style="color: #fbbf24;">{alvo_parcial:.{decimais}f}</div></div>'
+                    f'<div class="card-valor {classe_card_status}" style="border-color: #00e676;"><div class="card-titulo" style="color: #00e676;">{prefixo_lbl}Alvo {rr_alvo}x</div><div class="card-numero" style="color: #00e676;">{stop_gain:.{decimais}f}</div></div>'
+                    f'<div class="card-valor {classe_card_status}" style="border-color: #e040fb;"><div class="card-titulo" style="color: #ea80fc;">Fib 161.8%</div><div class="card-numero" style="color: #ea80fc;">{expansao_1618:.{decimais}f}</div></div>'
                     f'</div>',
                     unsafe_allow_html=True
                 )
@@ -975,9 +1068,7 @@ if ativo:
             inicio_plot = max(hilo_len, 15)
             df_plot = df.iloc[inicio_plot:].copy()
 
-            # Timestamps UNIX ordenados estritamente (garante 0 buracos e 0 sobreposição de candles)
             ts_list = [int(t.timestamp()) for t in df_plot.index]
-            # Garante monotonicidade estrita caso haja timezone ambíguo
             for i in range(1, len(ts_list)):
                 if ts_list[i] <= ts_list[i - 1]:
                     ts_list[i] = ts_list[i - 1] + 60
@@ -1031,9 +1122,8 @@ if ativo:
                         "shape": "arrowDown", "text": "VENDA"
                     })
 
-            # Linhas de Preço Institucionais (Entrada, Stop, Alvo, POC, BSL/SSL, OB/FVG)
             price_lines = []
-            if tem_plano:
+            if tem_plano and hilo_favor:
                 price_lines.extend([
                     {"price": float(entrada), "color": "#00e5ff", "lineWidth": 2, "lineStyle": 0, "title": f"ENTRADA {entrada:.{decimais}f}"},
                     {"price": float(stop_loss), "color": "#ff5252", "lineWidth": 2, "lineStyle": 2, "title": f"STOP {stop_loss:.{decimais}f}"},
@@ -1046,12 +1136,11 @@ if ativo:
                 ssl = float(min(fundos_recentes))
                 price_lines.append({"price": bsl, "color": "rgba(248,113,113,0.7)", "lineWidth": 1, "lineStyle": 1, "title": f"BSL {bsl:.{decimais}f}"})
                 price_lines.append({"price": ssl, "color": "rgba(74,222,128,0.7)", "lineWidth": 1, "lineStyle": 1, "title": f"SSL {ssl:.{decimais}f}"})
-            if mostrar_ob_fvg and obs:
+            if mostrar_ob and obs:
                 ult_ob = obs[-1]
                 cor_ob_ln = "#00e676" if ult_ob["tipo"] == 1 else "#ff5252"
                 lbl_ob = "OB DEMANDA" if ult_ob["tipo"] == 1 else "OB OFERTA"
-                price_lines.append({"price": float(ult_ob["top"]), "color": cor_ob_ln, "lineWidth": 1, "lineStyle": 1, "title": f"{lbl_ob} SUP"})
-                price_lines.append({"price": float(ult_ob["bottom"]), "color": cor_ob_ln, "lineWidth": 1, "lineStyle": 1, "title": f"{lbl_ob} INF"})
+                price_lines.append({"price": float(ult_ob["top"]), "color": cor_ob_ln, "lineWidth": 1, "lineStyle": 1, "title": f"{lbl_ob}"})
 
             min_move = 0.00001 if decimais == 5 else 0.01
 
@@ -1215,7 +1304,6 @@ if ativo:
                 }});
                 volSeries.setData(volData);
 
-                // SUB-PAINEL ADX (14) SINCRONIZADO
                 const adxChart = LightweightCharts.createChart(containerAdx, {{
                     layout: {{
                         background: {{ type: 'solid', color: '#090d14' }},
@@ -1237,7 +1325,6 @@ if ativo:
                 adxSeries.setData(adxData);
                 adxSeries.createPriceLine({{ price: adxMin, color: '#6b7280', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'MIN' }});
 
-                // Sincroniza perfeitamente o Zoom e a Rolagem entre Preço e ADX
                 let syncing = false;
                 chart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
                     if (syncing || !range) return;
@@ -1252,7 +1339,6 @@ if ativo:
                     syncing = false;
                 }});
 
-                // HUD dinâmico ao passar o mouse
                 chart.subscribeCrosshairMove(param => {{
                     if (!param || !param.time) return;
                     const bar = param.seriesData.get(candleSeries);
@@ -1266,7 +1352,6 @@ if ativo:
                     }}
                 }});
 
-                // Funções de Zoom e Navegação (Botões + Teclado)
                 function zoomIn() {{
                     const ts = chart.timeScale();
                     const r = ts.getVisibleLogicalRange();
@@ -1310,7 +1395,6 @@ if ativo:
                     }}
                 }}
 
-                // Atalhos de Teclado (Setas + e -)
                 document.addEventListener('keydown', (e) => {{
                     if (e.key === 'ArrowLeft') {{ e.preventDefault(); panLeft(); }}
                     else if (e.key === 'ArrowRight') {{ e.preventDefault(); panRight(); }}
@@ -1318,7 +1402,6 @@ if ativo:
                     else if (e.key === 'ArrowDown' || e.key === '-') {{ e.preventDefault(); zoomOut(); }}
                 }});
 
-                // Redimensionamento automático ao entrar em Tela Cheia
                 window.addEventListener('resize', () => {{
                     const w = document.body.clientWidth;
                     const isFS = !!document.fullscreenElement;
@@ -1338,14 +1421,23 @@ if ativo:
             components.html(tv_chart_html, height=625)
 
         with col_dir:
+            # 1. TERMÔMETRO INSTITUCIONAL DE 5 PILARES AUDITÁVEIS (SEM CORTE NO TOPO)
             cor_score = "#00e676" if score_confluencia >= 75 else ("#fbbf24" if score_confluencia >= 50 else "#ff5252")
-            selo_score = "SETUP A+ (ALTA CONFLUÊNCIA)" if score_confluencia >= 75 else ("SETUP MODERADO" if score_confluencia >= 50 else "BAIXA CONFLUÊNCIA")
+            if score_confluencia >= 75:
+                selo_score = "EXPANSÃO A+ (ALTA CONFLUÊNCIA)"
+            elif score_confluencia >= 50:
+                selo_score = "TRANSIÇÃO / CONFLUÊNCIA MODERADA"
+            else:
+                selo_score = "CONSOLIDAÇÃO / AGUARDAR GATILHO"
 
             fig_gauge = go.Figure(go.Indicator(
                 mode="gauge+number",
                 value=score_confluencia,
-                number={"suffix": "%", "font": {"size": 28, "color": cor_score, "family": "JetBrains Mono"}},
-                title={"text": f"<b>SCORE INSTITUCIONAL</b><br><span style='font-size:10px;color:{cor_score}'>{selo_score}</span>", "font": {"size": 12, "color": "#e5e7eb"}},
+                number={"suffix": "%", "font": {"size": 30, "color": cor_score, "family": "JetBrains Mono"}},
+                title={
+                    "text": f"<b>TERMÔMETRO INSTITUCIONAL</b><br><span style='font-size:10px;color:{cor_score}'>{selo_score}</span>",
+                    "font": {"size": 12.5, "color": "#f3f4f6"}
+                },
                 gauge={
                     "axis": {"range": [0, 100], "tickwidth": 1, "tickcolor": "#4b5563"},
                     "bar": {"color": cor_score},
@@ -1353,20 +1445,65 @@ if ativo:
                     "borderwidth": 1,
                     "bordercolor": "#334155",
                     "steps": [
-                        {"range": [0, 50], "color": "rgba(255, 82, 82, 0.12)"},
-                        {"range": [50, 75], "color": "rgba(251, 191, 36, 0.12)"},
-                        {"range": [75, 100], "color": "rgba(0, 230, 118, 0.15)"}
+                        {"range": [0, 50], "color": "rgba(255, 82, 82, 0.14)"},
+                        {"range": [50, 75], "color": "rgba(251, 191, 36, 0.14)"},
+                        {"range": [75, 100], "color": "rgba(0, 230, 118, 0.16)"}
                     ]
                 }
             ))
             fig_gauge.update_layout(
-                height=190,
-                margin=dict(l=18, r=18, t=44, b=10),
-                paper_bgcolor="rgba(17, 24, 39, 0.82)",
+                height=210,
+                margin=dict(l=20, r=20, t=64, b=8),
+                paper_bgcolor="rgba(17, 24, 39, 0.85)",
                 font=dict(color="#f3f4f6")
             )
             st.plotly_chart(fig_gauge, use_container_width=True, config={"displayModeBar": False})
 
+            # Checklist dos 5 Pilares em Pílulas
+            cls_mtf = "pilula-on" if pilar_mtf else "pilula-off"
+            cls_adx = "pilula-on" if pilar_adx else "pilula-off"
+            cls_vwap = "pilula-on" if pilar_vwap else "pilula-off"
+            cls_atr = "pilula-on" if pilar_atr else "pilula-off"
+            cls_brt = "pilula-on" if pilar_brt else ("pilula-warn" if cod_brt in ["MORTA", "FDS"] else "pilula-off")
+
+            st.markdown(
+                f'<div class="pilulas-grid">'
+                f'<div class="pilula {cls_mtf}" title="Alinhamento Multi-Timeframe">MTF</div>'
+                f'<div class="pilula {cls_adx}" title="Força ADX acima do mínimo">ADX</div>'
+                f'<div class="pilula {cls_vwap}" title="Preço alinhado com VWAP">VWAP</div>'
+                f'<div class="pilula {cls_atr}" title="Volatilidade ATR em expansão">ATR</div>'
+                f'<div class="pilula {cls_brt}" title="{desc_brt}">BRT</div>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+
+            # 2. CORRELAÇÃO INVERSA MACRO (DXY & USD/CHF)
+            if macro_dados:
+                dxy_item, chf_item = macro_dados[0], macro_dados[1]
+                # Para EUR/USD: se DXY e USD/CHF estão em BAIXA (-1), favorece COMPRA (+1) no EUR/USD
+                if "EURUSD" in ativo.upper():
+                    confirma_macro = (dxy_item["est"] == -hilo_atual) or (chf_item["est"] == -hilo_atual)
+                    status_macro = "✅ MACRO CONFIRMA EUR/USD" if confirma_macro else "⚠️ DIVERGÊNCIA MACRO (DXY/CHF)"
+                    cor_macro = "#00e676" if confirma_macro else "#fbbf24"
+                else:
+                    status_macro = "🌐 TERMÔMETRO GLOBAL DO DÓLAR"
+                    cor_macro = "#93c5fd"
+
+                st.markdown(
+                    f'<div class="cockpit-box">'
+                    f'<div class="cockpit-title" style="color:{cor_macro};">{status_macro}</div>'
+                    f'<div class="exec-grid" style="margin-top:0;">'
+                    f'<div class="exec-card"><div class="card-titulo">{dxy_item["nome"]}</div>'
+                    f'<div class="card-numero" style="font-size:13.5px; color:{dxy_item["cor"]};">{dxy_item["dir"]}</div>'
+                    f'<div class="mono" style="font-size:10px; color:#9ca3af;">{dxy_item["preco"]} ({dxy_item["var"]})</div></div>'
+                    f'<div class="exec-card"><div class="card-titulo">{chf_item["nome"]}</div>'
+                    f'<div class="card-numero" style="font-size:13.5px; color:{chf_item["cor"]};">{chf_item["dir"]}</div>'
+                    f'<div class="mono" style="font-size:10px; color:#9ca3af;">{chf_item["preco"]} ({chf_item["var"]})</div></div>'
+                    f'</div></div>',
+                    unsafe_allow_html=True
+                )
+
+            # 3. CALCULADORA DE EXECUÇÃO E LOTE
             st.markdown('<div class="cockpit-box"><div class="cockpit-title">🧮 Execução & Gestão de Risco</div>', unsafe_allow_html=True)
 
             default_contrato = 2 if "-USD" in ativo.upper() or ".SA" in ativo.upper() else (1 if "GC=F" in ativo.upper() else 0)
@@ -1383,7 +1520,7 @@ if ativo:
             )
 
             risco_dinheiro = capital * (risco_pct / 100.0)
-            distancia_stop = abs(entrada - stop_loss)
+            distancia_stop = abs(entrada - stop_loss) if hilo_favor else (atr_agora * mult_atr)
 
             if distancia_stop > 0:
                 unidades_totais = risco_dinheiro / distancia_stop
@@ -1406,7 +1543,7 @@ if ativo:
 
             st.markdown(
                 f'<div class="exec-grid">'
-                f'<div class="exec-card" style="border-color: #3b82f6;"><div class="card-titulo" style="color:#60a5fa;">Lote Total</div><div class="card-numero" style="color:#60a5fa; font-size:15px;">{label_lote}</div></div>'
+                f'<div class="exec-card" style="border-color: #3b82f6;"><div class="card-titulo" style="color:#60a5fa;">Lote Sugerido</div><div class="card-numero" style="color:#60a5fa; font-size:15px;">{label_lote}</div></div>'
                 f'<div class="exec-card" style="border-color: #ff5252;"><div class="card-titulo" style="color:#ff5252;">Risco Stop</div><div class="card-numero" style="color:#ff5252; font-size:15px;">- {risco_dinheiro:.2f}</div></div>'
                 f'<div class="exec-card" style="border-color: #fbbf24;"><div class="card-titulo" style="color:#fbbf24;">Parcial 50%</div><div class="card-numero" style="color:#fbbf24; font-size:14px;">{label_parcial}</div></div>'
                 f'<div class="exec-card" style="border-color: #00e676;"><div class="card-titulo" style="color:#00e676;">Alvo {rr_alvo}x</div><div class="card-numero" style="color:#00e676; font-size:15px;">+ {lucro_estimado:.2f}</div></div>'
@@ -1414,19 +1551,20 @@ if ativo:
                 unsafe_allow_html=True
             )
 
-            total_ops, wins, losses, win_rate, saldo_r = simular_backtest(df, gatilhos_unicos, mult_atr, rr_alvo)
+            # 4. AUDITORIA BACKTEST CORRIGIDA + PROFIT FACTOR
+            total_ops, wins, losses, win_rate, profit_factor, saldo_r = simular_backtest(df, gatilhos_unicos, mult_atr, rr_alvo)
             cor_saldo = "#00e676" if saldo_r >= 0 else "#ff5252"
 
             st.markdown(
                 f'<div class="cockpit-box">'
                 f'<div class="cockpit-title">📊 Auditoria Backtest ({ativo.upper()})</div>'
                 f'<div class="exec-grid">'
-                f'<div class="exec-card"><div class="card-titulo">Operações</div><div class="card-numero" style="font-size:14px;">{total_ops} ({wins}W/{losses}L)</div></div>'
-                f'<div class="exec-card"><div class="card-titulo">Win Rate</div><div class="card-numero" style="color:#00e5ff; font-size:15px;">{win_rate:.1f}%</div></div>'
+                f'<div class="exec-card"><div class="card-titulo">Trades Concluídos</div><div class="card-numero" style="font-size:13.5px;">{total_ops} ({wins}W/{losses}L)</div></div>'
+                f'<div class="exec-card"><div class="card-titulo">Win Rate / PF</div><div class="card-numero" style="color:#00e5ff; font-size:13.5px;">{win_rate:.1f}% • {profit_factor:.2f}</div></div>'
                 f'</div>'
                 f'<div class="exec-card" style="margin-top:8px; border-color:{cor_saldo};">'
                 f'<div class="card-titulo">Saldo Líquido Acumulado</div>'
-                f'<div class="card-numero" style="color:{cor_saldo}; font-size:17px;">{saldo_r:+.1f} R (Riscos)</div>'
+                f'<div class="card-numero" style="color:{cor_saldo}; font-size:16px;">{saldo_r:+.1f} R (Riscos)</div>'
                 f'</div></div>',
                 unsafe_allow_html=True
             )
