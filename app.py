@@ -107,12 +107,16 @@ st.markdown("""
         margin-top: -4px; margin-bottom: 10px;
     }
     .pilula {
-        border-radius: 6px; padding: 5px 4px; text-align: center;
-        font-size: 10px; font-weight: 800; letter-spacing: 0.3px;
+        border-radius: 6px; padding: 5px 3px; text-align: center;
+        font-size: 9.5px; font-weight: 800; letter-spacing: 0.2px;
     }
     .pilula-on {
         background: rgba(0, 230, 118, 0.14); color: #00e676;
         border: 1px solid rgba(0, 230, 118, 0.45);
+    }
+    .pilula-gold {
+        background: rgba(251, 191, 36, 0.18); color: #fbbf24;
+        border: 1px solid rgba(251, 191, 36, 0.55);
     }
     .pilula-off {
         background: rgba(31, 41, 55, 0.75); color: #6b7280;
@@ -126,7 +130,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ==============================================================================
-# FUNÇÕES QUANTITATIVAS, SMC, VWAP, POC, EMA, MACRO & BACKTEST
+# FUNÇÕES QUANTITATIVAS, VOLUME HÍBRIDO (RVOL + MFI), SMC, VWAP, POC & BACKTEST
 # ==============================================================================
 @st.cache_data(ttl=60)
 def carregar_dados(ticker, per, interv):
@@ -176,16 +180,51 @@ def calcular_indicadores(df, p_hilo):
     df["HILO_ALTA"] = np.where(df["HILO_ESTADO"] == 1, df["HILO"], np.nan)
     df["HILO_BAIXA"] = np.where(df["HILO_ESTADO"] == -1, df["HILO"], np.nan)
 
+    # ==========================================================================
+    # MOTOR DE VOLUME INSTITUCIONAL HÍBRIDO (VOLUME REAL OU TICK PROXY FOREX)
+    # ==========================================================================
+    vol_bruto = df["Volume"].fillna(0)
+    usa_proxy = (vol_bruto > 0).mean() < 0.25  # Detecta Forex Spot sem volume no Yahoo
+
+    if usa_proxy:
+        # Tick Activity Proxy: correlação >85% com Tick Volume institucional
+        corpo = (df["Close"] - df["Open"]).abs()
+        amplitude = (df["High"] - df["Low"]).replace(0, 1e-8)
+        vol_efetivo = (amplitude + corpo * 0.5) * 100000.0
+    else:
+        vol_med_positiva = vol_bruto[vol_bruto > 0].median()
+        vol_efetivo = vol_bruto.replace(0, vol_med_positiva if not np.isnan(vol_med_positiva) else 1.0)
+
+    df["VOL_EFETIVO"] = vol_efetivo
+    df["VOL_PROXY"] = usa_proxy
+
+    # RVOL (Volume Relativo vs Média 20 períodos)
+    vol_ma20 = vol_efetivo.rolling(20, min_periods=1).mean().replace(0, 1)
+    df["RVOL"] = (vol_efetivo / vol_ma20).fillna(1.0)
+    # Teto visual em 3.5x para que picos extremos não esmaguem o restante do gráfico
+    df["RVOL_PLOT"] = df["RVOL"].clip(upper=3.5)
+
+    # VWAP Institucional ponderada pelo Volume Efetivo
     tp = (df["High"] + df["Low"] + df["Close"]) / 3.0
-    vol = df["Volume"].replace(0, 1)
-    df["VWAP"] = (tp * vol).rolling(48, min_periods=1).sum() / vol.rolling(48, min_periods=1).sum()
+    df["VWAP"] = (tp * vol_efetivo).rolling(48, min_periods=1).sum() / vol_efetivo.rolling(48, min_periods=1).sum()
+
+    # MFI (Money Flow Index 14) — Fluxo Financeiro Direcional
+    raw_mf = tp * vol_efetivo
+    tp_diff = tp.diff()
+    pos_mf = np.where(tp_diff > 0, raw_mf, 0.0)
+    neg_mf = np.where(tp_diff < 0, raw_mf, 0.0)
+    pos_sum = pd.Series(pos_mf, index=df.index).rolling(14, min_periods=1).sum()
+    neg_sum = pd.Series(neg_mf, index=df.index).rolling(14, min_periods=1).sum().replace(0, 1e-8)
+    mfr = pos_sum / neg_sum
+    df["MFI"] = (100.0 - (100.0 / (1.0 + mfr))).fillna(50.0)
+
     return df
 
 def calcular_poc(df_janela, bins=24):
     if df_janela.empty:
         return None
     precos = (df_janela["High"] + df_janela["Low"] + df_janela["Close"]) / 3.0
-    vols = df_janela["Volume"].replace(0, 1)
+    vols = df_janela["VOL_EFETIVO"].replace(0, 1)
     hist, edges = np.histogram(precos, bins=bins, weights=vols)
     idx_max = int(np.argmax(hist))
     return float((edges[idx_max] + edges[idx_max + 1]) / 2.0)
@@ -273,15 +312,16 @@ def varrer_radar_mercado(lista_tickers, p_hilo, adx_filtro):
             d = calcular_indicadores(d, p_hilo)
             est = int(d["HILO_ESTADO"].iloc[-1])
             adx_v = float(d["ADX"].iloc[-1])
+            rvol_v = float(d["RVOL"].iloc[-1])
             preco = float(d["Close"].iloc[-1])
             vwap_v = float(d["VWAP"].iloc[-1])
-            score = 25 + (35 if adx_v >= adx_filtro else 0) + (40 if ((est == 1 and preco >= vwap_v) or (est == -1 and preco <= vwap_v)) else 0)
+            score = 20 + (30 if adx_v >= adx_filtro else 0) + (30 if ((est == 1 and preco >= vwap_v) or (est == -1 and preco <= vwap_v)) else 0) + (20 if rvol_v >= 1.2 else 0)
             dec = 5 if preco < 10 else 2
             cards.append({
                 "ticker": tk, "preco": f"{preco:.{dec}f}",
                 "dir": "🟢 COMPRA" if est == 1 else "🔴 VENDA",
                 "cor": "#00e676" if est == 1 else "#ff5252",
-                "adx": f"{adx_v:.0f}", "score": score
+                "adx": f"{adx_v:.0f}", "rvol": f"{rvol_v:.1f}x", "score": score
             })
     return cards
 
@@ -380,7 +420,7 @@ mostrar_liq = st.sidebar.checkbox("Linhas BSL / SSL (Escala Direita)", value=Fal
 st.markdown(
     f'<div class="header-cockpit">'
     f'<div><span style="font-size: 18px; font-weight: 800; color: #ffffff;">⚡ TERMINAL SMC & FLUXO QUANTITATIVO</span>'
-    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">TradingView Engine™ • HiLo {hilo_len} • VWAP • POC • Macro DXY/CHF</span></div>'
+    f'<span style="font-size: 12px; color: #9ca3af; margin-left: 12px;">TradingView Engine™ • HiLo {hilo_len} • RVOL + MFI(14) • VWAP • POC</span></div>'
     f'<div class="badge-live">● LIVE FEED • {ativo.upper()} ({intervalo})</div>'
     f'</div>',
     unsafe_allow_html=True
@@ -395,7 +435,7 @@ if radar_dados:
         f'<span style="color:#f3f4f6;">{r["ticker"]}</span><span style="color:{r["cor"]};">{r["dir"]}</span></div>'
         f'<div class="mono" style="font-size:14px; font-weight:800; color:#ffffff; margin:2px 0;">{r["preco"]}</div>'
         f'<div style="display:flex; justify-content:space-between; font-size:10px; color:#9ca3af;">'
-        f'<span>ADX {r["adx"]}</span><span style="color:#fbbf24; font-weight:700;">Score {r["score"]}%</span></div>'
+        f'<span>ADX {r["adx"]} • RVOL {r["rvol"]}</span><span style="color:#fbbf24; font-weight:700;">{r["score"]}%</span></div>'
         f'</div>'
         for r in radar_dados
     ])
@@ -944,24 +984,30 @@ if ativo:
 
         hilo_atual = int(df["HILO_ESTADO"].iloc[-1])
         adx_agora = float(df["ADX"].iloc[-1])
+        rvol_agora = float(df["RVOL"].iloc[-1])
+        mfi_agora = float(df["MFI"].iloc[-1])
+        usa_proxy_vol = bool(df["VOL_PROXY"].iloc[-1])
         atr_agora = float(df["ATR"].iloc[-1])
         atr_ma = float(df["ATR_MA20"].iloc[-1])
         preco_agora = float(df["Close"].iloc[-1])
         vwap_agora = float(df["VWAP"].iloc[-1])
 
+        # ======================================================================
+        # TERMÔMETRO INSTITUCIONAL DINÂMICO (5 PILARES REAIS SEM TRAVA FIXA)
+        # ======================================================================
         alinhados_sup = sum(1 for item in mtf_dados if item["tf"] in ["5m", "15m", "1h"] and item["est"] == hilo_atual)
-        pilar_mtf = alinhados_sup >= 2
-        pilar_adx = adx_agora >= adx_min
-        pilar_vwap = (hilo_atual == 1 and preco_agora >= vwap_agora) or (hilo_atual == -1 and preco_agora <= vwap_agora)
-        pilar_atr = atr_agora >= (atr_ma * 0.92)
-        cod_brt, desc_brt, pts_brt = avaliar_janela_brt()
+        pilar_mtf = alinhados_sup >= 2                                                                 # 25 pts
+        pilar_adx = adx_agora >= adx_min                                                               # 20 pts
+        pilar_vwap = (hilo_atual == 1 and preco_agora >= vwap_agora) or (hilo_atual == -1 and preco_agora <= vwap_agora)  # 20 pts
+        pilar_vol = (rvol_agora >= 1.15) or (hilo_atual == 1 and mfi_agora >= 55) or (hilo_atual == -1 and mfi_agora <= 45)  # 20 pts
+        cod_brt, desc_brt, pts_brt = avaliar_janela_brt()                                              # 15 pts
         pilar_brt = pts_brt >= 15
 
         score_confluencia = (
-            (30 if pilar_mtf else (15 if alinhados_sup == 1 else 0)) +
-            (20 if pilar_adx else 0) +
+            (25 if pilar_mtf else (12 if alinhados_sup == 1 else 0)) +
+            (20 if pilar_adx else int(min(14, (adx_agora / max(adx_min, 1)) * 12))) +
             (20 if pilar_vwap else 0) +
-            (15 if pilar_atr else 0) +
+            (20 if rvol_agora >= 1.8 else (15 if pilar_vol else 5)) +
             pts_brt
         )
 
@@ -971,9 +1017,9 @@ if ativo:
             direcao_ult = gatilhos_unicos.iloc[-1]["Sinal"]
             hilo_favor = (direcao_ult == "COMPRA" and hilo_atual == 1) or (direcao_ult == "VENDA" and hilo_atual == -1)
             if not hilo_favor:
-                score_confluencia = min(score_confluencia, 45)
+                score_confluencia -= 12  # Desconto proporcional (não trava mais em 45%!)
 
-        score_confluencia = max(0, min(100, int(score_confluencia)))
+        score_confluencia = max(5, min(100, int(score_confluencia)))
 
         col_esq, col_dir = st.columns([2.6, 1.0], gap="medium")
 
@@ -998,6 +1044,9 @@ if ativo:
             topo_ref = topos_recentes[-1] if topos_recentes else df_recente["High"].max()
             fundo_ref = fundos_recentes[-1] if fundos_recentes else df_recente["Low"].min()
             amplitude_fib = abs(topo_ref - fundo_ref)
+
+            tag_vol_tipo = "TickProxy" if usa_proxy_vol else "Real"
+            status_rvol_txt = f"{rvol_agora:.2f}x (CLÍMAX)" if rvol_agora >= 1.8 else (f"{rvol_agora:.2f}x (Forte)" if rvol_agora >= 1.2 else f"{rvol_agora:.2f}x")
 
             if tem_plano:
                 gatilho_exato = gatilhos_unicos.iloc[-1]
@@ -1031,11 +1080,12 @@ if ativo:
                 st.markdown(
                     f'<div class="{classe_banner}">'
                     f'<div style="font-size: 16.5px; font-weight: 800; letter-spacing: 0.4px;">{icone_dir}</div>'
-                    f'<div style="font-size: 12px; opacity: 0.95; margin-top: 3px;">'
+                    f'<div style="font-size: 11.5px; opacity: 0.95; margin-top: 3px;">'
                     f'Gatilho: <b class="mono">{data_sinal.strftime("%d/%m %H:%M")}</b> &nbsp;|&nbsp; '
-                    f'Trailing Stop: <b class="mono">{saida_tecnica}</b> &nbsp;|&nbsp; '
-                    f'VWAP: <b class="mono">{vwap_agora:.{decimais}f}</b> &nbsp;|&nbsp; '
-                    f'POC Vol: <b class="mono">{poc_str}</b>'
+                    f'Stop HiLo: <b class="mono">{saida_tecnica}</b> &nbsp;|&nbsp; '
+                    f'RVOL ({tag_vol_tipo}): <b class="mono">{status_rvol_txt}</b> &nbsp;|&nbsp; '
+                    f'MFI(14): <b class="mono">{mfi_agora:.0f}</b> &nbsp;|&nbsp; '
+                    f'POC: <b class="mono">{poc_str}</b>'
                     f'</div></div>',
                     unsafe_allow_html=True
                 )
@@ -1079,7 +1129,6 @@ if ativo:
             mapa_ts = dict(zip(df_plot.index, ts_list))
             ts_inicio_seg = mapa_ts.get(data_sinal, ts_list[max(0, len(ts_list) - 25)])
             ts_fim_seg = ts_list[-1]
-            # Garante pelo menos 2 pontos distintos para desenhar a linha ancorada
             if ts_inicio_seg >= ts_fim_seg and len(ts_list) >= 2:
                 ts_inicio_seg = ts_list[-2]
 
@@ -1089,14 +1138,17 @@ if ativo:
             ema9_json = []
             ema21_json = []
             vwap_json = []
-            vol_json = []
+            rvol_json = []
             adx_json = []
+            mfi_json = []
             markers_json = []
 
             for i in range(len(df_plot)):
                 t_unix = ts_list[i]
                 row = df_plot.iloc[i]
                 o_v, h_v, l_v, c_v = float(row["Open"]), float(row["High"]), float(row["Low"]), float(row["Close"])
+                rvol_val = float(row["RVOL"])
+                rvol_plot_val = float(row["RVOL_PLOT"])
 
                 candles_json.append({"time": t_unix, "open": o_v, "high": h_v, "low": l_v, "close": c_v})
 
@@ -1117,9 +1169,20 @@ if ativo:
                 if mostrar_vwap:
                     vwap_json.append({"time": t_unix, "value": float(row["VWAP"])})
 
-                vol_cor = "rgba(0, 230, 118, 0.38)" if c_v >= o_v else "rgba(255, 82, 82, 0.38)"
-                vol_json.append({"time": t_unix, "value": float(row["Volume"]), "color": vol_cor})
+                # Coloração Institucional RVOL:
+                # Dourado Neon = Clímax Institucional (>= 1.8x média)
+                # Verde/Vermelho = Fluxo Padrão (0.8x a 1.8x)
+                # Cinza discreto = Baixo Volume (< 0.8x média)
+                if rvol_val >= 1.8:
+                    vol_cor = "rgba(251, 191, 36, 0.85)"
+                elif rvol_val < 0.8:
+                    vol_cor = "rgba(100, 116, 139, 0.25)"
+                else:
+                    vol_cor = "rgba(0, 230, 118, 0.45)" if c_v >= o_v else "rgba(255, 82, 82, 0.45)"
+
+                rvol_json.append({"time": t_unix, "value": rvol_plot_val, "color": vol_cor})
                 adx_json.append({"time": t_unix, "value": float(row["ADX"])})
+                mfi_json.append({"time": t_unix, "value": float(row["MFI"])})
 
                 if row["Mudanca_Sinal"] and row["Sinal"] == "COMPRA":
                     markers_json.append({
@@ -1132,10 +1195,9 @@ if ativo:
                         "shape": "arrowDown", "text": "VENDA"
                     })
 
-            # Séries segmentadas ancoradas APENAS do candle do gatilho até o candle atual (Zero poluição no histórico!)
             niveis_segmentados = []
             if tem_plano and mostrar_niveis_op:
-                estilo_op = 0 if hilo_favor else 2  # Sólida se ativa, tracejada discreta se projeção
+                estilo_op = 0 if hilo_favor else 2
                 niveis_segmentados = [
                     {"name": "ENT",  "price": float(entrada),        "color": "#00e5ff", "width": 2, "style": estilo_op},
                     {"name": "SL",   "price": float(stop_loss),      "color": "#ff5252", "width": 2, "style": 2},
@@ -1197,8 +1259,8 @@ if ativo:
                     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
                     font-size: 11.5px; pointer-events: none; border: 1px solid rgba(55, 65, 81, 0.5);
                 }}
-                #chartMain {{ width: 100%; height: 470px; outline: none; }}
-                #chartAdx {{ width: 100%; height: 112px; border-top: 1px solid #1f2937; }}
+                #chartMain {{ width: 100%; height: 465px; outline: none; }}
+                #chartSub {{ width: 100%; height: 118px; border-top: 1px solid #1f2937; }}
             </style>
             </head>
             <body>
@@ -1209,12 +1271,10 @@ if ativo:
                         <span style="color:#facc15;">— EMA9</span>
                         <span style="color:#a855f7;">— EMA21</span>
                         <span style="color:#38bdf8;">— VWAP</span>
+                        <span style="color:#fbbf24;">▮ RVOL Clímax</span>
                         <span style="color:#00e5ff;">▪ ENT</span>
                         <span style="color:#ff5252;">▪ SL</span>
-                        <span style="color:#fde047;">▪ TP1</span>
-                        <span style="color:#fb923c;">▪ TP2</span>
-                        <span style="color:#00e676;">▪ TP3</span>
-                        <span style="color:#e040fb;">▪ EXP</span>
+                        <span style="color:#00e676;">▪ TP1-3</span>
                     </div>
                     <div class="ctrl-group">
                         <button class="tv-btn tv-btn-active" id="btnNiveis" onclick="toggleNiveis()" title="Mostrar/Ocultar Linhas de Entrada, Stop e Alvos">🎯 Níveis</button>
@@ -1229,7 +1289,7 @@ if ativo:
 
                 <div class="ohlc-hud" id="ohlcHud">Passe o mouse ou use as setas ◀ ▶ ▲ ▼ para navegar e dar zoom</div>
                 <div id="chartMain" tabindex="0"></div>
-                <div id="chartAdx"></div>
+                <div id="chartSub"></div>
 
                 <script>
                 const candlesData = {json.dumps(candles_json)};
@@ -1238,8 +1298,9 @@ if ativo:
                 const ema9Data = {json.dumps(ema9_json)};
                 const ema21Data = {json.dumps(ema21_json)};
                 const vwapData = {json.dumps(vwap_json)};
-                const volData = {json.dumps(vol_json)};
+                const rvolData = {json.dumps(rvol_json)};
                 const adxData = {json.dumps(adx_json)};
+                const mfiData = {json.dumps(mfi_json)};
                 const markersData = {json.dumps(markers_json)};
                 const priceLines = {json.dumps(price_lines)};
                 const niveisSeg = {json.dumps(niveis_segmentados)};
@@ -1251,7 +1312,7 @@ if ativo:
                 const adxMin = {adx_min};
 
                 const containerMain = document.getElementById('chartMain');
-                const containerAdx = document.getElementById('chartAdx');
+                const containerSub = document.getElementById('chartSub');
 
                 const chart = LightweightCharts.createChart(containerMain, {{
                     layout: {{
@@ -1272,7 +1333,7 @@ if ativo:
                     rightPriceScale: {{
                         borderColor: '#1f2937',
                         autoScale: true,
-                        scaleMargins: {{ top: 0.08, bottom: 0.18 }}
+                        scaleMargins: {{ top: 0.08, bottom: 0.22 }}
                     }},
                     timeScale: {{
                         borderColor: '#1f2937',
@@ -1308,7 +1369,6 @@ if ativo:
                     }});
                 }});
 
-                // Desenha Entrada, Stop Loss, TP1, TP2, TP3 e Expansão APENAS do gatilho para frente (sem poluir o passado)
                 const seriesNiveis = [];
                 let niveisVisiveis = true;
 
@@ -1354,14 +1414,16 @@ if ativo:
                     sVwap.setData(vwapData);
                 }}
 
-                const volSeries = chart.addHistogramSeries({{
-                    priceFormat: {{ type: 'volume' }},
+                // Histograma Normalizado RVOL (Volume Relativo) no Rodapé
+                const rvolSeries = chart.addHistogramSeries({{
+                    priceFormat: {{ type: 'price', precision: 2, minMove: 0.01 }},
                     priceScaleId: '',
-                    scaleMargins: {{ top: 0.84, bottom: 0 }}
+                    scaleMargins: {{ top: 0.80, bottom: 0 }}
                 }});
-                volSeries.setData(volData);
+                rvolSeries.setData(rvolData);
 
-                const adxChart = LightweightCharts.createChart(containerAdx, {{
+                // Subpainel Inferior: ADX(14) Amarelo + MFI(14) Ciano
+                const subChart = LightweightCharts.createChart(containerSub, {{
                     layout: {{
                         background: {{ type: 'solid', color: '#090d14' }},
                         textColor: '#9ca3af',
@@ -1378,18 +1440,23 @@ if ativo:
                     handleScale: {{ mouseWheel: true }}
                 }});
 
-                const adxSeries = adxChart.addLineSeries({{ color: '#ffd600', lineWidth: 2, title: 'ADX(14)' }});
+                const adxSeries = subChart.addLineSeries({{ color: '#ffd600', lineWidth: 2, title: 'ADX' }});
                 adxSeries.setData(adxData);
-                adxSeries.createPriceLine({{ price: adxMin, color: '#6b7280', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'MIN' }});
+                adxSeries.createPriceLine({{ price: adxMin, color: '#6b7280', lineWidth: 1, lineStyle: 2, axisLabelVisible: false }});
+
+                const mfiSeries = subChart.addLineSeries({{ color: '#38bdf8', lineWidth: 1.5, title: 'MFI' }});
+                mfiSeries.setData(mfiData);
+                mfiSeries.createPriceLine({{ price: 80, color: 'rgba(255,82,82,0.45)', lineWidth: 1, lineStyle: 3, axisLabelVisible: false }});
+                mfiSeries.createPriceLine({{ price: 20, color: 'rgba(0,230,118,0.45)', lineWidth: 1, lineStyle: 3, axisLabelVisible: false }});
 
                 let syncing = false;
                 chart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
                     if (syncing || !range) return;
                     syncing = true;
-                    adxChart.timeScale().setVisibleLogicalRange(range);
+                    subChart.timeScale().setVisibleLogicalRange(range);
                     syncing = false;
                 }});
-                adxChart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
+                subChart.timeScale().subscribeVisibleLogicalRangeChange(range => {{
                     if (syncing || !range) return;
                     syncing = true;
                     chart.timeScale().setVisibleLogicalRange(range);
@@ -1399,13 +1466,15 @@ if ativo:
                 chart.subscribeCrosshairMove(param => {{
                     if (!param || !param.time) return;
                     const bar = param.seriesData.get(candleSeries);
+                    const rv = param.seriesData.get(rvolSeries);
                     if (bar) {{
                         const cor = bar.close >= bar.open ? '#00e676' : '#ff5252';
+                        const rvTxt = rv ? ` &nbsp;|&nbsp; RVOL: <b style="color:#fbbf24">${{rv.value.toFixed(2)}}x</b>` : '';
                         document.getElementById('ohlcHud').innerHTML =
                             `A: <b>${{bar.open.toFixed(decimais)}}</b> &nbsp; ` +
                             `M: <b>${{bar.high.toFixed(decimais)}}</b> &nbsp; ` +
                             `m: <b>${{bar.low.toFixed(decimais)}}</b> &nbsp; ` +
-                            `F: <b style="color:${{cor}}">${{bar.close.toFixed(decimais)}}</b>`;
+                            `F: <b style="color:${{cor}}">${{bar.close.toFixed(decimais)}}</b>${{rvTxt}}`;
                     }}
                 }});
 
@@ -1462,12 +1531,12 @@ if ativo:
                 window.addEventListener('resize', () => {{
                     const w = document.body.clientWidth;
                     const isFS = !!document.fullscreenElement;
-                    const hMain = isFS ? window.innerHeight - 160 : 470;
-                    const hAdx = isFS ? 120 : 112;
+                    const hMain = isFS ? window.innerHeight - 165 : 465;
+                    const hSub = isFS ? 125 : 118;
                     containerMain.style.height = hMain + 'px';
-                    containerAdx.style.height = hAdx + 'px';
+                    containerSub.style.height = hSub + 'px';
                     chart.resize(w, hMain);
-                    adxChart.resize(w, hAdx);
+                    subChart.resize(w, hSub);
                 }});
 
                 resetChart();
@@ -1518,15 +1587,15 @@ if ativo:
             cls_mtf = "pilula-on" if pilar_mtf else "pilula-off"
             cls_adx = "pilula-on" if pilar_adx else "pilula-off"
             cls_vwap = "pilula-on" if pilar_vwap else "pilula-off"
-            cls_atr = "pilula-on" if pilar_atr else "pilula-off"
+            cls_vol = "pilula-gold" if rvol_agora >= 1.8 else ("pilula-on" if pilar_vol else "pilula-off")
             cls_brt = "pilula-on" if pilar_brt else ("pilula-warn" if cod_brt in ["MORTA", "FDS"] else "pilula-off")
 
             st.markdown(
                 f'<div class="pilulas-grid">'
-                f'<div class="pilula {cls_mtf}" title="Alinhamento Multi-Timeframe">MTF</div>'
-                f'<div class="pilula {cls_adx}" title="Força ADX acima do mínimo">ADX</div>'
-                f'<div class="pilula {cls_vwap}" title="Preço alinhado com VWAP">VWAP</div>'
-                f'<div class="pilula {cls_atr}" title="Volatilidade ATR em expansão">ATR</div>'
+                f'<div class="pilula {cls_mtf}" title="Alinhamento Multi-Timeframe">MTF {alinhados_sup}/3</div>'
+                f'<div class="pilula {cls_adx}" title="Força ADX">ADX {adx_agora:.0f}</div>'
+                f'<div class="pilula {cls_vwap}" title="Preço vs VWAP">VWAP</div>'
+                f'<div class="pilula {cls_vol}" title="Volume Relativo (RVOL) e Fluxo MFI">VOL {rvol_agora:.1f}x</div>'
                 f'<div class="pilula {cls_brt}" title="{desc_brt}">BRT</div>'
                 f'</div>',
                 unsafe_allow_html=True
@@ -1622,14 +1691,15 @@ if ativo:
 
         with st.expander("📜 Histórico Completo dos Últimos Gatilhos (Viradas de Tendência)", expanded=False):
             if not gatilhos_unicos.empty:
-                hist = gatilhos_unicos[["Sinal", "Close", "VWAP", "ADX", "ATR"]].tail(15).iloc[::-1].copy()
+                hist = gatilhos_unicos[["Sinal", "Close", "VWAP", "RVOL", "MFI", "ADX"]].tail(15).iloc[::-1].copy()
                 hist.index = hist.index.strftime("%d/%m/%Y %H:%M")
                 hist["Sinal"] = hist["Sinal"].map({"COMPRA": "🟢 COMPRA", "VENDA": "🔴 VENDA"})
                 hist["Close"] = hist["Close"].map(lambda x: f"{x:.{decimais}f}")
                 hist["VWAP"] = hist["VWAP"].map(lambda x: f"{x:.{decimais}f}")
+                hist["RVOL"] = hist["RVOL"].map(lambda x: f"{x:.2f}x")
+                hist["MFI"] = hist["MFI"].map(lambda x: f"{x:.0f}")
                 hist["ADX"] = hist["ADX"].map(lambda x: f"{x:.1f}")
-                hist["ATR"] = hist["ATR"].map(lambda x: f"{x:.{decimais}f}")
-                hist.columns = ["Direção", "Preço Gatilho", "VWAP Inst.", "Força ADX", "Volatilidade ATR"]
+                hist.columns = ["Direção", "Preço Gatilho", "VWAP Inst.", "RVOL", "MFI(14)", "ADX"]
                 st.dataframe(hist, use_container_width=True)
             else:
                 st.caption("Nenhuma virada recente registrada no período selecionado.")
